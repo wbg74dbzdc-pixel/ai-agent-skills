@@ -1,8 +1,8 @@
 {
-  "standards_version": "3.0.0",
+  "standards_version": "3.1.0",
   "published_path": "governance/ai-agent-standards",
   "constitution": "governance/ai-agent-standards/constitution.md",
   "claude_instructions": "governance/ai-agent-standards/claude-instructions.txt",
-  "previous_snapshot": "5fca3720b9a3c5b5ac5313eab4722ef87f7f3120",
-  "change": "Retired legacy operating modules from the active tree. The five reviewed operating files retain their paths."
+  "previous_snapshot": "3f37b61c52ea68ae8ddb731d4d29c6daa3f5382a",
+  "change": "Require early creation and verification of living Artifacts for substantive project work."
 }
