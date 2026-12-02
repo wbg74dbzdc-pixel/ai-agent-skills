@@ -5,7 +5,7 @@ description: Audit or improve Claude Code workflows to reduce unnecessary usage,
 
 # Claude Code Efficiency
 
-This skill is self-contained when installed as an individual directory. Use the task's verified repository state, a concise task brief and an evidence-based handoff. The full repository also maintains an optional [Efficient Agent Workflow](https://github.com/wbg74dbzdc-pixel/ai-agent-skills/blob/main/governance/ai-agent-standards/playbooks/efficient-agent-workflow.md); it is not a required local dependency.
+This skill is self-contained when installed as an individual directory. Use the task's verified repository state, a concise task brief and an evidence-based handoff. The full repository also maintains an optional [Efficient Agent Workflow](https://github.com/wbg74dbzdc-pixel/ai-agent-skills/blob/5fca3720b9a3c5b5ac5313eab4722ef87f7f3120/governance/ai-agent-standards/playbooks/efficient-agent-workflow.md); it is not a required local dependency.
 
 ## Audit sequence
 

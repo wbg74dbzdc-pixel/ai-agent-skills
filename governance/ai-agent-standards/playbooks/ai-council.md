@@ -101,7 +101,7 @@ Stop or reframe when:
 - an upstream fact or tool result fails;
 - the answer depends on unavailable specialist judgment.
 
-Use `../templates/council-report.md` for the final artifact. Preserve the report with the relevant decision record when the result affects durable project direction.
+Use the [Council report template](../../../skills/ai-council/references/report-template.md) for the final artifact. Preserve the report with the relevant decision record when the result affects durable project direction.
 
 ## Provenance
 
