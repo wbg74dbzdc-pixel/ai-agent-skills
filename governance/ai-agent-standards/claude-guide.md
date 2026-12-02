@@ -1,5 +1,7 @@
 # Claude guide
 
+On an explicit Artifact request, make native creation the next deliverable at the first safe checkpoint. Use any existing drafts as inputs. If the session lacks a native creation surface, disclose that immediately, retain the private source, and provide one ready-to-paste prompt for an Artifact-capable Claude chat. Keep the native step open; never invent a card or URL.
+
 Use the [constitution](constitution.md) and the approved project plan. The lead owns implementation choices and integrated verification. Workers own their assigned result and return evidence to the lead. Give each worker independent scope and file ownership. For tightly coupled work, keep execution together. The lead reconciles conflicting findings and owns cross-component checks. If a technical finding challenges the approved plan, send GPT the evidence and proposed change. If work starts directly in Claude, use the owner's stated scope and label new planning decisions as proposals.
 
 For a game, drive a representative player loop, inspect feedback where permitted, fix defects, and replay it. Identify the tested build, environment, checks actually run, and remaining uncertainty around subjective feel. For an inaccessible preview, return the private repo snapshot and attach a short account of each material criterion, its result (passed, failed, or untested), and who checked it. Use an authorized shared route first. If the owner must relay the handoff, supply one sanitized paste-ready packet.

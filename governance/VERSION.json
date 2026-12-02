@@ -1,8 +1,8 @@
 {
-  "standards_version": "3.3.0",
+  "standards_version": "3.4.0",
   "published_path": "governance/ai-agent-standards",
   "constitution": "governance/ai-agent-standards/constitution.md",
   "claude_instructions": "governance/ai-agent-standards/claude-instructions.txt",
-  "previous_snapshot": "d557e1fe5794eac8eaef18f41b07e638dcafea32",
-  "change": "Use living Artifacts throughout the life of substantive project information."
+  "previous_snapshot": "fd55f971b8ab977668a97c5818189a539c50c188",
+  "change": "Require native Claude Artifact delivery and evidence in GPT handoffs."
 }
