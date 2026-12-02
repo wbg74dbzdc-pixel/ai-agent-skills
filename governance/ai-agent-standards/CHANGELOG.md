@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0 - 2026-12-01
+
+Published the shared constitution, Claude and GPT role guides, Artifact guide, and standalone Claude settings. The existing constitution entry point routes to the reviewed principles.
+
 ## 1.6.1 - 2026-11-11
 
 - Repaired a broken session workflow reference and made the Claude Code efficiency skill work without a sibling governance installation.

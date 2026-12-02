@@ -2,6 +2,12 @@
 
 Portable, vendor-neutral skills and public AI-agent operating standards for Claude, Codex, ChatGPT, Gemini, and compatible systems.
 
+## Current agent instructions
+
+[constitution.md](governance/ai-agent-standards/constitution.md) · [claude-guide.md](governance/ai-agent-standards/claude-guide.md) · [claude-instructions.txt](governance/ai-agent-standards/claude-instructions.txt) · [gpt-instructions.md](governance/ai-agent-standards/gpt-instructions.md) · [artifacts.md](governance/ai-agent-standards/artifacts.md)
+
+Copy the complete Claude text file for account settings.
+
 ## Start here
 
 A web-enabled agent can use this single public repository for governance and reusable skills:
