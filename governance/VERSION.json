@@ -1,8 +1,8 @@
 {
-  "standards_version": "3.1.0",
+  "standards_version": "3.2.0",
   "published_path": "governance/ai-agent-standards",
   "constitution": "governance/ai-agent-standards/constitution.md",
   "claude_instructions": "governance/ai-agent-standards/claude-instructions.txt",
-  "previous_snapshot": "3f37b61c52ea68ae8ddb731d4d29c6daa3f5382a",
-  "change": "Require early creation and verification of living Artifacts for substantive project work."
+  "previous_snapshot": "f87f446ba8db9be48fbcde9294827a1a830868fb",
+  "change": "Organize living Artifacts by use and consult recorded answers before asking again."
 }

@@ -8,4 +8,14 @@
 
 **Keep the workspace organized.** Index Artifacts by category, purpose, status, and approved repo revision. Split a component out when it can be inspected or approved independently. Update it in place. Link each substantive question and owner answer to the affected component once. Distinguish proposed, approved, and superseded decisions. At each approved change, save a readable snapshot and relevant editable sources to the project repo. Link the live Artifact and snapshot from the index. Identify the exact commit used for review or implementation. If live and approved versions diverge, mark the live changes as pending until reconciled. A link alone does not synchronize changes. Confirm audience and invitations before placing project content in a hosted Artifact.
 
+**Organize around repeat visits.** Keep a collection of focused, linked Artifacts. Split work when the owner opens it for a distinct purpose or reviews and approves it independently. Keep variants together when comparing them is the task. Let the project determine how many workspaces it needs.
+
+For example, a game might have:
+- **UI studio** for clickable screens, flows, and the reasoning behind interface decisions.
+- **Coin studio** for browsing and comparing coin models. Give another asset family its own studio when it has a separate review workflow.
+- **Questions and decisions** for searchable open questions, the owner's actual answers, and links to affected components. Both agents consult this record and the wiki before asking. If circumstances change, cite the previous answer and ask only about the change.
+- **Game wiki** for current accepted mechanics, terminology, and systems. Link to the original decision and relevant studio. Update the wiki when an approved answer changes project behavior.
+
+Keep the project index lightweight and link back to it from each workspace. Record an answer once, summarize its current effect in the wiki, and link design evidence in its studio. For other project types, choose workspaces around their own recurring tasks.
+
 **Important Information.** Create it at setup and update it in the same change as access or operating details. Link it first in the index and private repo README. Lead with the launch action. Show environment, role, username, and either an explicitly labeled disposable demo password or the exact password-manager item. Demo passwords may appear only for isolated synthetic fixtures whose disclosure grants no real access. Make demo details easy to copy. Use non-sensitive account labels in the access table. For shared staging and production logins, provide the secure lookup reference. Include recovery instructions, recurring owner tasks, and last verified revision or date. Keep actual secrets and recovery codes local. Mark unknown entries.
