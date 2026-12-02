@@ -4,7 +4,7 @@ Use this procedure for Claude Code, ChatGPT, Codex, or another coding agent. Opt
 
 ## Before the task
 
-1. Select one bounded outcome. Write a short task brief with observable acceptance criteria, relevant paths, constraints, and exact verification commands. Use [the task-brief template](../templates/task-brief.md).
+1. Identify the authorized outcome, constraints, and observable checks. Use the [task-brief template](../templates/task-brief.md) when coordination or uncertainty warrants a written brief.
 2. Read one current handoff or project-context record and verify its version, status, and key claims against current files or repository state. Do not load the history archive or whole project by default.
 3. Inspect instructions, code, and evidence only along relevant entry points. Expand the scope when a result, dependency, or failure demonstrates that it is needed.
 4. Prefer built-in search, repository CLIs, and existing scripts for simple work. Build a deterministic helper only when repeated work or reliable batching justifies the setup and maintenance.
@@ -12,7 +12,7 @@ Use this procedure for Claude Code, ChatGPT, Codex, or another coding agent. Opt
 
 ## During the task
 
-- Use the primary agent by default. Delegate only a bounded, independent task when isolation, a specialist skill, or a concise report is worth the extra model requests. Subagents keep intermediate work out of the main context; they still use separate model input/output and can increase total usage. Do not spawn them for routine small tasks or as a default quota-saving tactic.
+- Delegate bounded independent work when authorized and useful. Give workers distinct outcomes and ownership. Keep tightly coupled work together and verify the integrated result.
 - Batch independent, read-only operations. Serialize dependent writes and review the resulting diff.
 - For repetitive deterministic work, run a script or hook rather than asking a model to repeat it. Keep complete logs outside the prompt and return concise counts, exit codes, and actionable failures. Never suppress distinct errors to shorten output.
 - Avoid rereading unchanged files, broad surveys without a decision need, large transcripts/logs, recursive delegation, and repeated status polling.

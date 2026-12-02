@@ -4,7 +4,7 @@
 2. Inspect architecture, source of truth, neighboring behavior, and tests.
 3. Establish a working baseline.
 4. Identify data ownership, interfaces, failure modes, migration, security, privacy, accessibility, and observability impacts.
-5. Implement the smallest end-to-end vertical slice.
+5. Verify a representative end-to-end slice early, then continue through the remaining authorized acceptance criteria.
 6. Add normal, edge, failure, and regression tests.
 7. Run targeted checks, then broader checks justified by risk.
 8. Inspect behavior and diff; update docs and decisions.

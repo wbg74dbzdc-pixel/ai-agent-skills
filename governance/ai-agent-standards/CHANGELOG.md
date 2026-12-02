@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1 - 2026-12-01
+
+Aligned the legacy navigation, readiness and execution rules, feature and efficiency playbooks, and Claude project adapter with the approved constitution. The governance index now links to the version manifest.
+
 ## 2.0.0 - 2026-12-01
 
 Published the shared constitution, Claude and GPT role guides, Artifact guide, and standalone Claude settings. The existing constitution entry point routes to the reviewed principles.

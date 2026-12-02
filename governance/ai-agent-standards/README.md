@@ -8,7 +8,7 @@ The goal is not a larger prompt. It is a reliable operating system: a short mand
 
 1. Read `AGENTS.md`.
 2. Read the adopting project's instructions and source-of-truth documents.
-3. Establish the task contract in `rules/task-readiness.md`.
+3. Follow the applicable [Claude](claude-guide.md) or [GPT](gpt-instructions.md) guide. Consult task readiness when the outcome, authority, or acceptance criteria need clarification.
 4. Load only the rules, playbooks, and checklists relevant to the task.
 5. Verify the result and complete a clean handoff.
 
@@ -16,7 +16,7 @@ The goal is not a larger prompt. It is a reliable operating system: a short mand
 
 | Path | Purpose |
 | --- | --- |
-| `AGENTS.md` | Compact universal constitution loaded for every task |
+| `AGENTS.md` | Entry point to the [shared constitution](constitution.md) and role guides |
 | `GOVERNANCE.md` | Ownership, changes, exceptions, and versioning |
 | `rules/` | Detailed requirements by concern |
 | `playbooks/` | Task-specific operating procedures |
@@ -46,7 +46,7 @@ A link alone is insufficient because an agent may not have cross-repository acce
 - Separate evidence from confidence.
 - Use the least authority necessary.
 - Preserve source-of-truth history and owner intent.
-- Prefer small, reversible, tested changes.
+- Carry the full authorized outcome through verified checkpoints.
 - Treat tests, schemas, linters, hooks, and CI as enforcement—not optional decoration.
 - Make long-running work resumable.
 - Never confuse AI consensus with proof.

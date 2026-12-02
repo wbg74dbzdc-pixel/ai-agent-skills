@@ -13,7 +13,7 @@ Before material implementation, establish:
 - **Done when:** What observable criteria prove completion?
 - **Verification:** Which tests, inspections, or reviewers will establish success?
 
-Ask the owner for the end goal unless it is already explicit. Restate the contract and ask focused questions until no known unresolved issue could materially alter the implementation. If clarification materially shaped the contract, obtain confirmation before implementing.
+Use the current request and approved decisions first. Proceed under existing authorization. Pause affected work for unresolved owner decisions, continue independent work, and batch questions with recommendations. Ask sooner when waiting blocks progress or risks substantial rework.
 
 ## Avoid clarification theater
 

@@ -14,10 +14,10 @@ Do not treat a skill or checklist as a replacement for the universal standards. 
 
 ## Provenance
 
-- Current public standards version: **1.6.1**
+- Current public standards version: see the [version manifest](VERSION.json).
 - The standards and skills are maintained in this public repository; this repository is their source of truth.
 - `VERSION.json` records the historical seed revision imported from the former private standards repository and the public snapshot transformations.
-- Standards live under `ai-agent-standards/`; independently installable skills live under `../../skills/<skill-name>/`.
+- Standards live under `ai-agent-standards/`; independently installable skills live under the [skill catalog](../CATALOG.md).
 
 ## Privacy and change control
 
