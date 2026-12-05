@@ -1,8 +1,8 @@
 {
-  "standards_version": "3.4.1",
+  "standards_version": "4.0.0",
   "published_path": "governance/ai-agent-standards",
   "constitution": "governance/ai-agent-standards/constitution.md",
   "claude_instructions": "governance/ai-agent-standards/claude-instructions.txt",
-  "previous_snapshot": "3901ca7a1aadf44f8f283003275d8f2587ea5efe",
-  "change": "Clarify rendered verification, persistent access, and the update path at Artifact handoff."
+  "previous_snapshot": "626a69980798ccaed784dee3c429bf8a94cc8f8b",
+  "change": "Owner-approved departmental authority, autonomous delivery, constructive disagreement, risk-based verification, and same-change living Artifact knowledge updates."
 }
