@@ -135,7 +135,7 @@ async function main() {
     }
     case "migrate-all": return migrateAll();
     case "resume": { const r = resumeMigration({ root: path, profile, claudeDir: CD }); say({ status: r.status, id: r.id, report: r.report }, `${r.status}: ${r.id}\n${renderReportMd(r.report)}`); return r.status === "complete" ? 0 : 3; }
-    case "rollback": { const r = rollbackMigration({ root: path, profile }); say(r, `rolled back ${r.id}; exact restore: ${r.exactRestore}${r.differences.length ? `; differences: ${r.differences.join(", ")}` : ""}`); return r.exactRestore ? 0 : 3; }
+    case "rollback": { const r = rollbackMigration({ root: path, profile, claudeDir: CD }); say(r, `rolled back ${r.id}; exact restore: ${r.exactRestore}${r.differences.length ? `; differences: ${r.differences.join(", ")}` : ""}`); return r.exactRestore ? 0 : 3; }
     case "accept-drift": say(acceptDrift({ root: path, profile })); return 0;
     case "status": {
       if (path) { const s = readJson(join(path, profile.migrationDir, "state.json")); say(s ?? { status: "not-migrated" }); return 0; }

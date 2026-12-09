@@ -79,7 +79,7 @@ test("uncommitted work is preserved, checkpointed in git, and restored exactly b
   // the checkpoint commit contains the uncommitted edits
   const snap = sh(root, "git", ["show", `${ref}:src/new-file.js`]).out;
   assert.equal(snap, "// untracked new work");
-  const rb = pm(["rollback", root, "--json"]);
+  const rb = pm(["rollback", root, "--claude-dir", home, "--json"]);
   assert.equal(rb.code, 0, rb.out + rb.err);
   assert.equal(rb.json.exactRestore, true);
   assert.deepEqual(digest(root), (() => { const b = { ...before }; for (const k of Object.keys(b)) if (k.startsWith(".project/migration/")) delete b[k]; return b; })());
@@ -109,7 +109,7 @@ test("interrupted migration can be rolled back with exact restore (mid-operation
   const r = migrate(home, root, [], { PM_FAIL_AFTER_OP: "3" });
   assert.notEqual(r.code, 0);
   assert.equal(state(root).status, "applying");
-  const rb = pm(["rollback", root, "--json"]);
+  const rb = pm(["rollback", root, "--claude-dir", home, "--json"]);
   assert.equal(rb.code, 0, rb.out + rb.err);
   assert.equal(rb.json.exactRestore, true);
   assert.deepEqual(digest(root), before);
@@ -123,7 +123,7 @@ test("rollback of a completed migration restores the original instructions exact
   const before = digest(root);
   authorize(home, root);
   assert.equal(migrate(home, root).code, 0);
-  const rb = pm(["rollback", root, "--json"]);
+  const rb = pm(["rollback", root, "--claude-dir", home, "--json"]);
   assert.equal(rb.json.exactRestore, true);
   assert.deepEqual(digest(root), before);
   assert.equal(read(root, "CLAUDE.md"), ORDINARY_CLAUDE);
@@ -134,7 +134,7 @@ test("later edits to migrated files are quarantined, not lost, on rollback", () 
   authorize(home, root);
   migrate(home, root);
   writeFileSync(join(root, "CLAUDE.md"), `${read(root, "CLAUDE.md")}\nHand edit after migration.\n`);
-  const rb = pm(["rollback", root, "--json"]);
+  const rb = pm(["rollback", root, "--claude-dir", home, "--json"]);
   assert.equal(rb.code, 0, rb.out);
   assert.ok(rb.json.actions.some((a) => a.action === "restored-after-quarantining-later-edit"));
   assert.ok(list(root, ".project/migration").some((d) => d.startsWith("m-")));
@@ -273,7 +273,7 @@ test("non-git project migrates with file-level backup and exact rollback", () =>
   const home = claudeHome(); authorize(home, root);
   const before = digest(root);
   assert.equal(migrate(home, root).code, 0);
-  assert.equal(pm(["rollback", root, "--json"]).json.exactRestore, true);
+  assert.equal(pm(["rollback", root, "--claude-dir", home, "--json"]).json.exactRestore, true);
   assert.deepEqual(digest(root), before);
 });
 

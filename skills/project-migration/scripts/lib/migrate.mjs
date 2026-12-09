@@ -1,14 +1,16 @@
 // Execution engine: checkpoint -> journaled apply -> verify, with resume and rollback.
 // Every mutation is announced in an append-only journal BEFORE it happens and confirmed after, so an interrupted run
 // can always be resumed or fully undone from disk alone.
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { PmError, appendLine, assertMigId, atomicWrite, git, nowIso, opBytes, randomId, readJson, readJsonLines, rmEmptyDirs, safeJoin, sha256, sha256File, writeJson } from "./util.mjs";
 import { withLock } from "./lock.mjs";
+import { canon, isAuthorized } from "./authz.mjs";
 import { treeDigest } from "./inventory.mjs";
 import { publicPlan } from "./plan.mjs";
 import { verifyMigration } from "./verify.mjs";
 
+const MIG_OK = (id) => { try { assertMigId(id); return true; } catch { return false; } };
 const migRoot = (root, profile) => join(root, profile.migrationDir);
 // Every path a migration may touch. Anything else found in repo-supplied plan or journal files is refused.
 export function allowedPath(profile, p) {
@@ -19,6 +21,27 @@ function assertPaths(root, profile, paths) {
   for (const p of paths) { safeJoin(root, p); if (!allowedPath(profile, p)) throw new PmError("UNSAFE_PATH", `${p} is not a path a migration may write; plan or journal is not trustworthy`); }
 }
 export const planHash = (plan) => sha256(JSON.stringify(plan._steps ?? []));
+// Run records live OUTSIDE the project so a repo-supplied plan/journal cannot vouch for itself (review #2, C3).
+const runRecordPath = (claudeDir, root, id) => join(claudeDir, "state", "runs", `${sha256(canon(root)).slice(0, 16)}-${id}.json`);
+function readRunRecord(claudeDir, root, id) { const r = readJson(runRecordPath(claudeDir, root, id)); return r && r.id === id ? r : null; }
+// .project and .project/migration must be real directories inside the project: a link there would redirect every write.
+function assertControlDirs(root, profile) {
+  const rr = realpathSync(root);
+  for (const d of [".project", profile.migrationDir]) {
+    const full = join(root, d);
+    if (!existsSync(full)) continue;
+    if (lstatSync(full).isSymbolicLink()) throw new PmError("UNSAFE_CONTROL_DIR", `${d} is a symlink/junction; refusing to write through it`);
+    const real = realpathSync(full);
+    if (real !== rr && !real.startsWith(rr + (rr.endsWith("/") || rr.endsWith("\\") ? "" : (process.platform === "win32" ? "\\" : "/")))) throw new PmError("UNSAFE_CONTROL_DIR", `${d} resolves outside the project`);
+  }
+}
+function sweepTmp(root, paths) {
+  for (const p of new Set(paths)) {
+    const full = join(root, p); const dir = dirname(full); const base = p.split("/").pop();
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir)) if (f.startsWith(`${base}.`) && f.endsWith(".tmp")) rmSync(join(dir, f), { force: true });
+  }
+}
 const IGNORE_PREFIXES = (profile) => [".git/", `${profile.migrationDir}/`];
 
 function writeState(root, profile, patch) {
@@ -59,6 +82,7 @@ function applyOps(root, profile, migDir, step, journal, { failAfter, stepIndex }
     const before = existsSync(full) ? sha256File(full) : null;
     const afterSha = sha256(opBytes(op));
     if (op.op === "create" && before === afterSha) { appendLine(journal, { type: "op", step: step.name, status: "unchanged", path: op.path, afterSha }); continue; }
+    if (op.op === "modify" && before === afterSha) { appendLine(journal, { type: "op", step: step.name, status: "unchanged", path: op.path, afterSha }); continue; }
     if (op.op === "modify") {
       const backup = join(migDir, "backup", ...op.path.split("/"));
       if (!existsSync(backup)) { mkdirSync(dirname(backup), { recursive: true }); copyFileSync(full, backup); }
@@ -86,15 +110,18 @@ export function runMigration({ root, profile, plan, claudeDir, verifyCommand = n
     const scan = {};
     const before = treeDigest(root, { skipPrefixes: IGNORE_PREFIXES(profile), report: scan });
     if ((scan.truncated || scan.links?.length) && !allowPartialScan) throw new PmError("SCAN_INCOMPLETE", `the project scan is incomplete (${scan.truncated ? "file or depth limit reached" : `${scan.links.length} symlink/junction(s) not followed, e.g. ${scan.links.slice(0, 3).join(", ")}`}); changes there could not be detected or rolled back. Nothing was written. Re-run with --allow-partial-scan only after reviewing them.`);
+    assertControlDirs(root, profile);
+    assertPaths(root, profile, plan._steps.flatMap((st) => st.ops.map((o) => o.path)));
     const id = randomId("m");
     const migDir = join(migRoot(root, profile), id);
     mkdirSync(migDir, { recursive: true });
     const journal = join(migDir, "journal.jsonl");
     const saved = { ...publicPlan(plan), _steps: plan._steps, _modelHash: plan._modelHash };
     writeJson(join(migDir, "plan.json"), saved);
+    writeJson(join(migDir, "tree-before.json"), before);
+    if (claudeDir) writeJson(runRecordPath(claudeDir, root, id), { id, root: canon(root), planHash: planHash(plan), planFileSha: sha256File(join(migDir, "plan.json")), treeBeforeSha: sha256File(join(migDir, "tree-before.json")), at: nowIso() });
     writeState(root, profile, { id, status: "checkpointing", target: plan.target, profile: profile.id, startedAt: nowIso() });
     // ---- checkpoint -------------------------------------------------------------------------------------------
-    writeJson(join(migDir, "tree-before.json"), before);
     const checkpoint = gitCheckpoint(root, id);
     appendLine(journal, { type: "checkpoint", at: nowIso(), files: Object.keys(before).length, git: checkpoint });
     writeState(root, profile, { status: "applying", checkpoint });
@@ -130,37 +157,65 @@ function execute({ root, profile, migDir, plan, journal, claudeDir, verifyComman
   return { status: report.ok ? "complete" : "verify-failed", id, changed: plan.operations.length, report, plan };
 }
 
+function loadRun(root, profile, claudeDir, state) {
+  assertMigId(state.id);
+  const migDir = join(migRoot(root, profile), state.id);
+  const rec = claudeDir ? readRunRecord(claudeDir, root, state.id) : null;
+  if (!rec) throw new PmError("RUN_UNRECORDED", `run ${state.id} has no record outside the project, so its plan/journal cannot be trusted (it may have been written by someone else). Nothing was changed.`);
+  const planFile = join(migDir, "plan.json");
+  const plan = readJson(planFile);
+  if (!plan?._steps || !existsSync(planFile) || sha256File(planFile) !== rec.planFileSha || planHash(plan) !== rec.planHash) throw new PmError("PLAN_TAMPERED", "saved plan does not match the record made when the migration started; refusing");
+  const tb = join(migDir, "tree-before.json");
+  if (!existsSync(tb) || sha256File(tb) !== rec.treeBeforeSha) throw new PmError("CHECKPOINT_TAMPERED", "tree-before.json does not match its recorded hash; refusing");
+  return { migDir, plan, rec };
+}
+
 export function resumeMigration({ root, profile, claudeDir, verifyCommand = null }) {
   return withLock(join(migRoot(root, profile), ".lock"), "project migration (resume)", () => {
+    assertControlDirs(root, profile);
     const state = readJson(join(migRoot(root, profile), "state.json"));
     if (!state || state.status !== "applying") throw new PmError("NOTHING_TO_RESUME", `state is ${state?.status ?? "absent"}; nothing to resume`);
-    assertMigId(state.id);
-    const migDir = join(migRoot(root, profile), state.id);
-    const plan = readJson(join(migDir, "plan.json"));
-    if (!plan?._steps) throw new PmError("PLAN_MISSING", "saved plan is missing or unreadable; roll back instead");
+    const { migDir, plan, rec } = loadRun(root, profile, claudeDir, state);
+    if (!isAuthorized(claudeDir, root, "layout", { planHash: rec.planHash })) throw new PmError("UNAUTHORIZED", "resume needs a live owner authorization for this exact plan");
     const journal = join(migDir, "journal.jsonl");
-    assertPaths(root, profile, plan._steps.flatMap((st) => st.ops.map((o) => o.path)));
+    const paths = plan._steps.flatMap((st) => st.ops.map((o) => o.path));
+    assertPaths(root, profile, paths);
     assertPaths(root, profile, readJsonLines(journal).filter((e) => e.type === "op").map((e) => e.path));
-    // Completed work must still match what the journal recorded; if someone changed it, stop rather than build on it.
-    for (const e of readJsonLines(journal).filter((x) => x.type === "op" && x.status === "done")) {
-      const f = join(root, e.path);
-      const now = existsSync(f) ? sha256File(f) : null;
-      if (now !== e.afterSha) throw new PmError("RESUME_DRIFT", `${e.path} changed since it was written by this migration; refusing to resume. Roll back or reconcile manually.`);
+    sweepTmp(root, paths);
+    const entries = readJsonLines(journal).filter((x) => x.type === "op");
+    const doneAfter = new Map();
+    for (const e of entries.filter((x) => x.status === "done" || x.status === "unchanged")) doneAfter.set(e.path, e.afterSha);
+    // Completed work must still match what the journal recorded.
+    for (const [p, sha] of doneAfter) {
+      const f = join(root, p); const now = existsSync(f) ? sha256File(f) : null;
+      if (now !== sha) throw new PmError("RESUME_DRIFT", `${p} changed since it was written by this migration; refusing to resume. Roll back or reconcile manually.`);
     }
-    // A begin without done means the crash hit mid-op: that op is simply redone.
+    // Everything the migration has not itself touched must still be exactly what the plan was made from.
+    const tb = readJson(join(migDir, "tree-before.json"), {});
+    const touched = new Set([...doneAfter.keys(), ...entries.map((x) => x.path), ...paths]);
+    const nowTree = treeDigest(root, { skipPrefixes: IGNORE_PREFIXES(profile) });
+    for (const k of new Set([...Object.keys(tb), ...Object.keys(nowTree)])) {
+      if (touched.has(k) && !(k in tb && !doneAfter.has(k) && !entries.some((x) => x.path === k))) continue;
+      if (tb[k] !== nowTree[k]) throw new PmError("RESUME_DRIFT", `${k} changed after the migration was interrupted; refusing to resume on a stale plan. Roll back and re-plan.`);
+    }
     appendLine(journal, { type: "resume", at: nowIso() });
     return execute({ root, profile, migDir, plan, journal, claudeDir, verifyCommand, id: state.id });
   });
 }
 
-export function rollbackMigration({ root, profile }) {
+export function rollbackMigration({ root, profile, claudeDir }) {
   return withLock(join(migRoot(root, profile), ".lock"), "project migration (rollback)", () => {
     const state = readJson(join(migRoot(root, profile), "state.json"));
     if (!state?.id || state.status === "rolled-back") throw new PmError("NOTHING_TO_ROLL_BACK", `state is ${state?.status ?? "absent"}`);
-    assertMigId(state.id);
-    const migDir = join(migRoot(root, profile), state.id);
+    assertControlDirs(root, profile);
+    const { migDir, plan } = loadRun(root, profile, claudeDir, state);
+    const planned = new Set(plan._steps.flatMap((st) => st.ops.map((o) => o.path)));
     const entries = readJsonLines(join(migDir, "journal.jsonl")).filter((e) => e.type === "op" && (e.status === "begin" || e.status === "done"));
     assertPaths(root, profile, entries.map((e) => e.path));
+    for (const e of entries) if (!planned.has(e.path)) throw new PmError("JOURNAL_OUTSIDE_PLAN", `${e.path} is in the journal but not in the verified plan; refusing`);
+    sweepTmp(root, [...planned]);
+    const firstBefore = new Map();
+    for (const e of entries) if (!firstBefore.has(e.path)) firstBefore.set(e.path, e.beforeSha);
     const seen = new Set();
     const actions = [];
     const kept = [];
@@ -172,16 +227,16 @@ export function rollbackMigration({ root, profile }) {
       if (e.op === "modify") {
         const backup = join(migDir, "backup", ...e.path.split("/"));
         if (!existsSync(backup)) throw new PmError("BACKUP_MISSING", `backup for ${e.path} is missing; refusing to continue`);
-        if (sha256File(backup) !== e.beforeSha) throw new PmError("BACKUP_CORRUPT", `backup for ${e.path} does not match its recorded hash`);
-        if (now !== e.beforeSha && now !== e.afterSha && now !== null) {
+        if (sha256File(backup) !== firstBefore.get(e.path)) throw new PmError("BACKUP_CORRUPT", `backup for ${e.path} does not match its recorded hash`);
+        if (now !== firstBefore.get(e.path) && now !== e.afterSha && now !== null) {
           const q = join(migDir, "rollback-quarantine", ...e.path.split("/"));
           mkdirSync(dirname(q), { recursive: true }); copyFileSync(full, q);
           actions.push({ path: e.path, action: "restored-after-quarantining-later-edit" });
-        } else actions.push({ path: e.path, action: now === e.beforeSha ? "already-original" : "restored" });
+        } else actions.push({ path: e.path, action: now === firstBefore.get(e.path) ? "already-original" : "restored" });
         copyFileSync(backup, full);
       } else if (e.op === "create") {
         if (now === null) continue;
-        if (now === e.afterSha || now === e.beforeSha) { rmSync(full, { force: true }); rmEmptyDirs(dirname(full), root); actions.push({ path: e.path, action: "removed" }); }
+        if (now === e.afterSha || now === firstBefore.get(e.path)) { rmSync(full, { force: true }); rmEmptyDirs(dirname(full), root); actions.push({ path: e.path, action: "removed" }); }
         else { kept.push(e.path); actions.push({ path: e.path, action: "kept-modified-by-someone-else" }); }
       }
     }
@@ -189,7 +244,7 @@ export function rollbackMigration({ root, profile }) {
     const modelPath = join(migRoot(root, profile), "model.json");
     if (existsSync(modelPath)) renameSync(modelPath, join(migDir, "model.rolled-back.json"));
     // Earlier completed migrations stay in force: only the latest run is undone.
-    const prior = (state.history ?? []).filter((h) => h.id !== state.id);
+    const prior = (state.history ?? []).filter((h) => h.id !== state.id && MIG_OK(h.id));
     const restoredTo = prior.length ? prior[prior.length - 1] : null;
     if (restoredTo) { const pm = readJson(join(migRoot(root, profile), restoredTo.id, "model.json")); if (pm) writeJson(modelPath, pm); }
     const before = readJson(join(migDir, "tree-before.json"), {});
