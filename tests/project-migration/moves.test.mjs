@@ -92,6 +92,10 @@ test("refusals: every unsafe or ambiguous plan is blocked before anything is wri
     ["overlapping parent and child", () => MAP([MOVE("# Orbit", "docs/a.md"), MOVE("## Status log", "docs/b.md")]), /overlapping-moves/],
     ["destination is an instruction file", () => MAP([MOVE("## History", "AGENTS.md")]), /destination-is-instruction-file/],
     ["destination would be a nested instruction file", () => MAP([MOVE("## History", "docs/CLAUDE.md")]), /destination-is-instruction-file/],
+    ["destination is another tool's instruction file", () => MAP([MOVE("## History", "GEMINI.md")]), /destination-is-instruction-file/],
+    ["destination under a dot folder", () => MAP([MOVE("## History", "pkg/.cursor/rules/x.md")]), /destination-is-instruction-file/],
+    ["case-only duplicate destinations", () => MAP([MOVE("## Status log", "docs/Notes.md"), MOVE("## History", "docs/notes.md")]), /destination-conflict/],
+    ["file and folder clash", () => MAP([MOVE("## Status log", "docs/a.md"), MOVE("## History", "docs/a.md/b.md")]), /destination-conflict/],
     ["source is not an instruction file", () => MAP([MOVE("## History", "docs/x.md")], "README.md"), /source-not-instruction-file/],
     ["gains nothing", () => MAP([MOVE("## Conventions", "docs/c.md", { pointer: "x".repeat(390), stubs: Array(9).fill("y".repeat(390)) })]), /no-net-saving/],
   ];

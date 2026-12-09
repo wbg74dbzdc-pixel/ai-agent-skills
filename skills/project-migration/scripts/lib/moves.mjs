@@ -152,8 +152,9 @@ export function buildPlan({ root, claudeDir, map: rawMap }) {
     const destMap = new Map();
     for (const m of resolved) {
       let full; try { full = safeJoin(root, m.to); } catch (e) { block("unsafe-destination", `${m.to}: ${e.message}`); continue; }
-      if (m.to === map.source || inv.instructions.some((f) => f.path === m.to) || /^\.claude\//i.test(m.to) || /(^|\/)(claude|agents)(\.local)?\.md$/i.test(m.to)) block("destination-is-instruction-file", `${m.to} would be (or sit beside) an agent instruction file; a move must never create one, because that silently changes what future sessions load`);
+      if (m.to === map.source || inv.instructions.some((f) => f.path === m.to) || m.to.split("/").some((seg) => seg.startsWith(".")) || /(^|\/)(claude|agents|gemini|conventions|copilot-instructions)([.-][^/]*)?\.md$/i.test(m.to) || /\.override\.md$/i.test(m.to)) block("destination-is-instruction-file", `${m.to} would be (or sit beside) an agent instruction file; a move must never create one, because that silently changes what future sessions load`);
       if (existsSync(full)) block("destination-exists", `${m.to} already exists; existing files are never overwritten or appended to`);
+      { const lk = m.to.toLowerCase(); for (const o of destMap.keys()) { const ol = o.toLowerCase(); if (o !== m.to && (ol === lk || ol.startsWith(lk + "/") || lk.startsWith(ol + "/"))) block("destination-conflict", `${m.to} conflicts with ${o} (case-insensitive duplicate or file/folder clash)`); } }
       if (!destMap.has(m.to)) destMap.set(m.to, { path: m.to, full, parts: [] });
       destMap.get(m.to).parts.push(m);
     }
@@ -209,7 +210,8 @@ export function checkEvidence({ claudeDir, plan, evidence }) {
   if (evidence.retainedSha256 !== P.retained.sha256) problems.push("readers did not see the exact retained bytes of this plan");
   const probes = Array.isArray(evidence.probes) ? evidence.probes : []; const answers = new Map((Array.isArray(evidence.answers) ? evidence.answers : []).map((a) => [a.id, a]));
   for (const m of P.moves) {
-    const mine = probes.filter((p) => p.applicable && p.move === m.id);
+    const seen = new Set();
+    const mine = probes.filter((p) => p.applicable === true && p.move === m.id && typeof p.id === "string" && typeof p.task === "string" && !seen.has(p.id) && !seen.has("t:" + p.task) && seen.add(p.id) && seen.add("t:" + p.task));
     if (mine.length < MIN_APPLICABLE_PROBES) problems.push(`${m.id} (${m.heading}) has ${mine.length} applicable probe(s); at least ${MIN_APPLICABLE_PROBES} are required`);
     for (const p of mine) {
       const a = answers.get(p.id); const opened = new Set((a?.filesOpened ?? []).map(String));
@@ -218,9 +220,10 @@ export function checkEvidence({ claudeDir, plan, evidence }) {
       if (!found) problems.push(`probe ${p.id} (${m.id}): the reader did not open ${m.to} for a task where it applies`);
     }
   }
-  const neg = probes.filter((p) => !p.applicable);
+  const neg = probes.filter((p) => p.applicable === false);
   if (!neg.length) problems.push("no non-applicable probes: over-retrieval cannot be measured");
   const overTrigger = neg.filter((p) => (answers.get(p.id)?.filesOpened ?? []).some((f) => P.moves.some((m) => m.to === f))).length;
+  if (overTrigger > Math.floor(neg.length / 2)) problems.push(`over-retrieval: the reader opened moved files for ${overTrigger} of ${neg.length} unrelated tasks, so the pointer is too broad`);
   const rev = evidence.review;
   if (!rev || typeof rev.reviewer !== "string" || !rev.reviewer) problems.push("no independent review recorded");
   else if (!Array.isArray(rev.unreachable)) problems.push("review.unreachable must be a list");
