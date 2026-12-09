@@ -1,6 +1,6 @@
 // Standards synchronization: resolve a revision, validate it against the owner's approval ledger, install it
 // as an immutable versioned snapshot, and classify project pins. Never adopts anything that is not on the ledger.
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { readdirSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { PmError, atomicWrite, cmpSemver, git, gitBuffer, isDir, nowIso, readJson, semver, sha256File, walk, writeJson } from "./util.mjs";
@@ -72,11 +72,58 @@ export function validateRevision({ dir, commit, ledger, requireVersion }) {
   // Draft/unfinished governance must be explicit in the manifest; a missing status is treated as the legacy (approved-by-merge) format.
   const status = manifest.status ?? manifest.approval_status ?? null;
   add("not-draft", !status || /^(approved|published|final)$/i.test(status), `manifest status=${status ?? "(absent: legacy manifest, ledger decides)"}`);
+  // Machine-readable metadata (proposal, see docs/project-migration/v4.1-compatibility.md). Absent fields mean the legacy v4.0 manifest.
+  const schema = manifest.schema_version ?? 1;
+  add("schema-supported", SUPPORTED_SCHEMAS.includes(schema), `manifest schema_version=${manifest.schema_version ?? "(absent: legacy 1)"}; supported ${SUPPORTED_SCHEMAS.join(", ")}`);
+  if (schema >= 2) {
+    const idx = manifest.procedure_index ?? `${published}/procedures/INDEX.md`;
+    add("procedure-index-present", files.includes(idx), idx);
+  }
+  if (manifest.obligations_file) {
+    const ob = (() => { try { return JSON.parse(readAtCommit(dir, commit, manifest.obligations_file) ?? ""); } catch { return null; } })();
+    const problems = ob ? validateObligations(ob, files) : ["obligations file missing or not valid JSON"];
+    add("obligations-valid", problems.length === 0, problems.length ? problems.slice(0, 3).join("; ") : `${ob.obligations.length} obligations with stable ids`);
+  }
   const entry = (ledger.approved ?? []).find((a) => a.version === manifest.standards_version);
   add("owner-approval-recorded", Boolean(entry), entry ? `approved ${entry.approved_at ?? ""} by ${entry.approved_by ?? "owner"}` : `version ${manifest.standards_version} is not in the approval ledger`);
   add("approval-has-commit", Boolean(entry?.commit), entry?.commit ? "approval pins an exact commit" : "approval entry has no commit; an approval must pin the exact revision");
   if (entry?.commit) add("commit-matches-approval", entry.commit === commit, `approved ${entry.commit.slice(0, 10)} vs source ${commit.slice(0, 10)}`);
   return { ok: blockers.length === 0, checks, blockers, manifest, published, files, entry };
+}
+
+export const SUPPORTED_SCHEMAS = [1, 2];
+const OBL_ID = /^OBL-[A-Z0-9]{2,8}-\d{3}$/;
+// Stable obligation identifiers: id, trigger, actor, action and at least one destination inside the standards tree.
+export function validateObligations(ob, files = null) {
+  const problems = []; const seen = new Set();
+  if (!Array.isArray(ob?.obligations) || !ob.obligations.length) return ["obligations array missing or empty"];
+  for (const o of ob.obligations) {
+    if (!OBL_ID.test(o?.id ?? "")) { problems.push(`bad id ${JSON.stringify(o?.id)}`); continue; }
+    if (seen.has(o.id)) problems.push(`duplicate id ${o.id}`); seen.add(o.id);
+    for (const k of ["trigger", "actor", "action"]) if (!String(o[k] ?? "").trim()) problems.push(`${o.id}: ${k} missing`);
+    if (!Array.isArray(o.destination) || !o.destination.length) problems.push(`${o.id}: destination missing`);
+    else for (const d of o.destination) if (/(^|\/)\.\.(\/|$)|^\/|^[A-Za-z]:/.test(d)) problems.push(`${o.id}: unsafe destination ${d}`);
+  }
+  return problems;
+}
+
+// Resolve a project's pin to an installed, verified snapshot. Never falls back to "latest" and never touches the network.
+export function resolvePin({ claudeDir, pin }) {
+  if (!pin?.version) return { status: "unpinned", detail: "no standards pin found; affected adoption is blocked, unrelated safe work is not" };
+  const base = govDir(claudeDir);
+  const exact = /^[0-9a-f]{40}$/.test(pin.commit ?? "");
+  const all = existsSync(base) ? readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(base, d.name, "REVISION.json"))).map((d) => d.name) : [];
+  const wanted = exact ? all.filter((d) => d === `${pin.version}-${pin.commit.slice(0, 10)}`) : all.filter((d) => d.startsWith(`${pin.version}-`));
+  const detailBase = { version: pin.version, commit: pin.commit ?? null, exactCommit: exact };
+  if (!wanted.length) return { status: "missing", ...detailBase, detail: `no installed snapshot for ${pin.version}${exact ? ` @ ${pin.commit.slice(0, 10)}` : ""}; installing it needs sync install with owner authorization` };
+  if (wanted.length > 1) return { status: "ambiguous", ...detailBase, candidates: wanted, detail: "several installed commits for this version and the pin names no exact commit; add commit=<40 hex> to the pin" };
+  const root = join(base, wanted[0]);
+  const bad = snapshotProblems(root);
+  if (bad.length) return { status: "corrupt", ...detailBase, root, detail: `snapshot does not match its REVISION.json (${bad.slice(0, 3).join(", ")})` };
+  const rev = readJson(join(root, "REVISION.json"));
+  if (exact && rev?.commit && rev.commit !== pin.commit) return { status: "corrupt", ...detailBase, root, detail: "snapshot commit differs from the pinned commit" };
+  const idx = join(root, "procedures", "INDEX.md");
+  return { status: "resolved", ...detailBase, root, snapshotCommit: rev?.commit ?? null, schemaVersion: rev?.schema_version ?? 1, procedureIndex: existsSync(idx) ? idx : null, note: exact ? "exact commit match" : "version-only pin: not commit-exact" };
 }
 
 export function snapshotProblems(dir) {
@@ -111,7 +158,7 @@ export function installRevision({ claudeDir, dir, commit, validation, dryRun = t
       }
       const hashes = {};
       for (const rel of walk(staging)) hashes[rel] = sha256File(join(staging, rel));
-      writeJson(join(staging, "REVISION.json"), { version, commit, source: validation.manifest.source_repository ?? null, installedAt: nowIso(), files: hashes });
+      writeJson(join(staging, "REVISION.json"), { version, commit, source: validation.manifest.source_repository ?? null, schema_version: validation.manifest.schema_version ?? 1, installedAt: nowIso(), files: hashes });
       rmSync(target, { recursive: true, force: true }); // only reachable when no complete snapshot exists (REVISION.json is written last)
       renameSync(staging, target);
     }

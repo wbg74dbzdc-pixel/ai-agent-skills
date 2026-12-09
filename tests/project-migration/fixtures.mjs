@@ -78,8 +78,9 @@ export function ordinaryProject(root = tmp("ordinary-")) {
   return root;
 }
 
-export function standardsRepo(root = tmp("standards-"), { version = "4.0.0", status } = {}) {
-  put(root, "governance/VERSION.json", JSON.stringify({ standards_version: version, published_path: "governance/ai-agent-standards", constitution: "governance/ai-agent-standards/constitution.md", ...(status ? { status } : {}) }, null, 2));
+export function standardsRepo(root = tmp("standards-"), { version = "4.0.0", status, manifest = {}, files = {} } = {}) {
+  put(root, "governance/VERSION.json", JSON.stringify({ standards_version: version, published_path: "governance/ai-agent-standards", constitution: "governance/ai-agent-standards/constitution.md", ...(status ? { status } : {}), ...manifest }, null, 2));
+  for (const [rel, content] of Object.entries(files)) put(root, rel, content);
   put(root, "governance/ai-agent-standards/constitution.md", `# Shared constitution\n\nSynthetic constitution v${version}.\n`);
   put(root, "governance/ai-agent-standards/claude-guide.md", `# Claude guide\n\nSynthetic guide v${version}.\n`);
   gitInit(root);

@@ -1,4 +1,5 @@
 // Post-apply verification. Each check records PASS/FAIL/SKIP with evidence; nothing is assumed.
+import { reconcile } from "./reconcile.mjs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { exists, findSecretLike, normalizeLine, opBytes, readJson, readText, safeJoin, sha256, sha256File } from "./util.mjs";
@@ -79,6 +80,14 @@ export function verifyMigration({ root, profile, migDir, plan, verifyCommand = n
     }
     const missing = required.filter((l) => normalizeLine(l).length >= 3 && !instrLines.has(normalizeLine(l)));
     add("safeguards-retained", missing.length === 0, missing.length ? `${missing.length} safeguard line(s) missing from the instruction file, e.g. "${missing[0].trim().slice(0, 80)}"` : `${required.length} safeguard line(s) recomputed from the preserved originals are present verbatim`);
+    // Independent check against the preserved ORIGINAL text with a separate detector (reconcile.mjs): every owner-marked
+    // block and every prohibition/obligation-looking line must be in the always-loaded file; softer guidance is counted.
+    const origs = [];
+    for (const src of sources) { const lf = join(root, `${profile.legacyDir}/${src.path.replace(/[\\/]/g, "__")}.${src.sha.slice(0, 8)}`); if (exists(lf)) origs.push({ path: src.path, text: readFileSync(lf, "utf8").replace(/^\uFEFF/, "") }); }
+    const hard = []; let weakOut = 0; let markedN = 0; const unknownIds = [];
+    for (const o of origs) { const r = reconcile(o.text); markedN += r.marked.length; for (const l of [...r.marked, ...r.strong]) if (normalizeLine(l).length >= 3 && !instrLines.has(normalizeLine(l))) hard.push(`${o.path}: ${l.trim().slice(0, 80)}`); for (const l of r.weak) if (!instrLines.has(normalizeLine(l))) weakOut++; }
+    add("original-obligations-retained", hard.length === 0, hard.length ? `${hard.length} requirement or marker line(s) from the original are not in the always-loaded file, e.g. ${hard[0]}` : `independent re-scan of ${origs.length} preserved original(s): all marked blocks and prohibition/obligation lines are present; ${weakOut} softer guidance line(s) live only in the knowledge files and legacy copies (retrievable, not always loaded)`);
+    if (plan.model.reconciliation?.extractorGaps) warnings.push(`${plan.model.reconciliation.extractorGaps} requirement-like line(s) were missed by the primary extractor and added by independent reconciliation`);
     const pinsKept = plan.pins.update ? true : plan.model.pins.length === 0 || plan.model.pins.every((p) => instrText.includes(p));
     add("governance-pin-preserved-or-authorized", pinsKept, plan.pins.update ? `pin updated to ${plan.pins.update.to} under recorded authorization` : "pin lines unchanged");
   }

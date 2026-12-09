@@ -38,6 +38,7 @@ const USAGE = `project-migration <command> [path] [options]
   benchmark <path> --queries "a;b;c"          measured context-loading comparison
   separation-report <path> [--out file]       read-only recommendation; --out must be outside the project
   accept-drift <path> [--apply]               preview edited managed files; apply needs an accept-drift authorization bound to the drift hash
+  resolve <project> [--procedure name]        map the project pin to the installed verified snapshot (no network, never "latest")
   security-check                              report whether permission rules protect the ledgers (read-only)
   authorize|revoke|trust-root                owner-only: need an interactive terminal and typed confirmation
 Common: --claude-dir <dir> (default CLAUDE_CONFIG_DIR or ~/.claude), --json`;
@@ -171,6 +172,13 @@ async function main() {
       const e = authz.grant(CD, { target: flags.target, scope: flags.scope, by: flags.by, note: flags.note, planHash: flags["plan-hash"] ?? null, ttlDays: flags["ttl-days"] ? Number(flags["ttl-days"]) : undefined }); say(e, `recorded ${e.scope} for ${e.target} (${e.id})`); return 0;
     }
     case "trust-root": { const dir = resolve(String(flags.dir ?? "")); await human(`TRUST ${dir} as an authority root (it will be allowed to hold the authorization ledger)`); const cur = readJson(trustedRootsPath(), { roots: [] }); if (!cur.roots.includes(dir)) cur.roots.push(dir); writeJson(trustedRootsPath(), cur); say({ trusted: dir }, `trusted ${dir}`); return 0; }
+    case "resolve": {
+      const inv = inspectProject(path); const pin = inv.pins.find((x) => x.kind === "pin-comment") ?? inv.pins.find((x) => x.version) ?? null;
+      const r = { project: path, pin: pin ? { version: pin.version, commit: pin.commit, file: pin.file, line: pin.line } : null, ...standards.resolvePin({ claudeDir: CD, pin }) };
+      if (flags.procedure && r.status === "resolved") { const name = String(flags.procedure); if (!/^[a-z][a-z-]{1,40}$/.test(name)) throw new PmError("BAD_PROCEDURE", "procedure name must be lowercase letters and hyphens"); const f = join(r.root, "procedures", `${name}.md`); r.procedure = isDir(f) === false && existsSync(f) ? f : null; }
+      say(r, `${r.status}${r.root ? ` -> ${r.root}` : ""}\n${r.detail ?? r.note ?? ""}${r.procedure !== undefined ? `\nprocedure: ${r.procedure ?? "NOT FOUND in this revision (blocks the affected action)"}` : ""}`);
+      return r.status === "resolved" ? 0 : 2;
+    }
     case "security-check": { const r = securityCheck(CD); say(r, `${r.findings.map((f) => `${f.ok ? "ok  " : "GAP "} ${f.name}: ${f.detail}`).join("\n")}\n${r.ok ? "controls present" : "controls missing: see docs/project-migration/security.md for the recommended deny rules"}`); return r.ok ? 0 : 2; }
     case "authorizations": { if (flags.verify) { const v = authz.verifyChain(CD); say(v, v.ok ? "ledger integrity: OK" : `ledger integrity: FAILED\n${v.problems.join("\n")}`); return v.ok ? 0 : 2; } const l = authz.load(CD); say(l, l.entries.map((e) => `${e.id} ${e.scope} ${e.target} by:${e.by}${e.revokes ? ` revokes:${e.revokes}` : ""}${e.expiresAt ? ` expires:${e.expiresAt.slice(0, 10)}` : ""}${e.planHash ? " plan-bound" : ""}`).join("\n") || "none"); return 0; }
     case "revoke": { await human(`REVOKE authorization ${rest[0]} in ${CD}`); say(authz.revoke(CD, rest[0])); return 0; }

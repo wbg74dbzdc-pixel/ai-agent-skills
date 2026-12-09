@@ -21,9 +21,18 @@ Exclusive lock files hold pid, host and start time, but staleness is judged from
 
 At apply time a record (run id, canonical root, plan hash, plan-file hash, tree-before hash) is written under `~/.claude/state/runs/`, outside the project. `resume` requires that record, a plan file and checkpoint matching it, and a live authorization for that exact plan hash; `rollback` requires the record and acts only on paths in the hash-verified plan. A run with no record (for example a plan/journal supplied by a cloned repo) is refused. Resume also refuses when files the plan was based on changed after the interruption. `.project` and `.project/migration` must be real directories inside the project.
 
+## Authority model (2026-12-09)
+
+- Grants for `layout` and `accept-drift` must be bound to the exact plan hash (or drift hash) shown by `plan` / `accept-drift`; unbound grants are rejected when recorded and never match. Resume, accept-drift and apply re-check the hash under the lock.
+- `authorize`, `revoke` and `trust-root` run only from an interactive terminal and require typing a confirmation code derived from the exact grant text. An agent using a non-interactive shell tool cannot complete them. They are not hidden from an agent that imports the library directly; see limits.
+- Authority-bearing commands (`migrate --apply`, `resume`, `rollback`, `accept-drift --apply`, `install`, `uninstall`, `sync --apply`, `sync rollback`) only use the default `~/.claude` or a root the owner registered with `trust-root`. `--claude-dir` / `CLAUDE_CONFIG_DIR` pointing elsewhere gives `ALT_ROOT_UNTRUSTED`.
+- The ledger has a separate head record so removing the newest entries (for example a revocation) is detected.
+- `security-check` is read-only and reports whether Edit/Write/Bash deny rules cover the ledgers.
+- Read-only commands (discover, inventory, plan, dry-run migrate, status, kb, benchmark, separation-report, security-check, accept-drift preview) write nothing into the project, including `.git` (optional git locks are disabled). `separation-report --out` must point outside the project.
+
 ## Known limits of the authorization ledger (review #2, C6)
 
-The ledger is not a security boundary against an agent that can run commands: it can append a re-sealed forged entry, truncate the tail undetectably, or choose a different `--claude-dir`/`CLAUDE_CONFIG_DIR`. The only real controls are the human permission prompt for `authorize` and `migrate --apply`, and permission deny rules on `~/.claude/state/` and `~/.claude/governance/`. These are not automated here.
+The terminal gate and trusted roots raise the bar but are still not a boundary against an agent with unrestricted code execution as the same OS user: it can set HOME, import the library, or edit the files directly. Strong isolation needs a separate OS account, container or sandbox for the agent. Earlier finding: the ledger is not a security boundary against an agent that can run commands: it can append a re-sealed forged entry, truncate the tail undetectably, or choose a different `--claude-dir`/`CLAUDE_CONFIG_DIR`. The only real controls are the human permission prompt for `authorize` and `migrate --apply`, and permission deny rules on `~/.claude/state/` and `~/.claude/governance/`. These are not automated here.
 
 ## Not covered
 

@@ -5,6 +5,7 @@
 // follows a lead-in that ends with a colon, mentions an @import, or is mostly non-English text (unknown vocabulary).
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { markedLineIndexes } from "./reconcile.mjs";
 import { fileURLToPath } from "node:url";
 
 const LEX = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "profiles", "safeguard-lexicon.json"), "utf8"));
@@ -104,8 +105,10 @@ export function safeguardUnits(text, profile = {}) {
   });
 
   const out = units.filter((u) => u.keep);
-  const retained = [];
-  for (const u of out) for (let k = u.start; k <= u.end; k++) retained.push(lines[k].replace(/\s+$/, ""));
+  const keepIdx = new Set();
+  for (const u of out) for (let k = u.start; k <= u.end; k++) keepIdx.add(k);
+  for (const k of markedLineIndexes(lines)) keepIdx.add(k); // explicit owner markers always win
+  const retained = [...keepIdx].sort((a, b) => a - b).map((k) => lines[k].replace(/\s+$/, ""));
   return { units: out.map((u) => ({ start: u.start + 1, end: u.end + 1, kind: u.kind })), lines: retained, totalUnits: units.filter((u) => u.kind !== "heading").length, keptUnits: out.filter((u) => u.kind !== "heading").length };
 }
 

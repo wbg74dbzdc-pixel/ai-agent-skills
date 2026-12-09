@@ -4,8 +4,9 @@ import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import { classifyPin, loadLedger } from "./standards.mjs";
 import { inspectProject, treeDigest } from "./inventory.mjs";
+import { markerIds, reconcile } from "./reconcile.mjs";
 import { buildIndex, buildKnowledge, finalizeIndex, indexEntryFromFile } from "./knowledge.mjs";
-import { detectEol, exists, findSecretLike, isFile, opBytes, readJson, readSource, readText, sha256, sha256File, slugify } from "./util.mjs";
+import { detectEol, exists, findSecretLike, isFile, normalizeLine, opBytes, readJson, readSource, readText, sha256, sha256File, slugify } from "./util.mjs";
 import { isAuthorized } from "./authz.mjs";
 
 const MARK = /^<!--\s*pm:managed\b([^>]*)-->/;
@@ -85,6 +86,7 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
   // --- pins ----------------------------------------------------------------------------------------------------
   if (target && !(ledger.approved ?? []).some((a) => a.version === target)) blockers.push({ code: "unapproved-target", message: `target ${target} is not in the owner's approval ledger; unapproved or draft governance is never adopted.` });
   const pinVersions = [...new Set(inv.pins.map((p) => p.version).filter(Boolean))];
+  for (const f of inv.pins.filter((x) => x.version && !/^[0-9a-f]{40}$/.test(x.commit ?? ""))) warnings.push({ code: "pin-not-commit-exact", message: `${f.file}:${f.line} pins version ${f.version} without an exact 40-character commit; a version alone cannot be verified against an installed snapshot. Proposed machine-readable form: <!-- pm:pin version=${f.version} commit=<40-hex> -->` });
   const pinClass = pinVersions.length ? pinVersions.map((v) => ({ version: v, ...classifyPin(v, target, ledger) })) : [{ version: null, ...classifyPin(null, target, ledger) }];
   if (pinVersions.length > 1) warnings.push({ code: "mixed-pins", message: `multiple pinned versions in one project: ${pinVersions.join(", ")}` });
   let pinUpdate = null;
@@ -112,7 +114,20 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
     const built = buildKnowledge({ sources, profile, pinLines });
     knowledge = built.knowledge; conflicts = built.conflicts;
     const h1 = sources.map((s) => /^#\s+(.+)$/m.exec(s.text)?.[1]).find(Boolean);
-    model = { name: h1 ?? basename(root), pins: built.pins, safeguards: built.safeguards, sourcesSha: sha256(sources.map((s) => `${s.path}:${s.sha}`).join("|")), sources: sources.map((s) => ({ path: s.path, sha: s.sha })) };
+    // Independent reconciliation against the original text: anything it flags as a hard requirement that the primary
+    // extractor did not keep is added (keep too much, never too little) and reported so the owner can see the gap.
+    const have = new Set(built.safeguards.map(normalizeLine));
+    const reconciliation = { sources: [], extractorGaps: 0, markerIds: [] };
+    for (const src of sources) {
+      const r = reconcile(src.text);
+      const gaps = [...r.marked, ...r.strong].filter((l) => !have.has(normalizeLine(l)));
+      for (const l of gaps) { have.add(normalizeLine(l)); built.safeguards.push(l); }
+      reconciliation.extractorGaps += gaps.length;
+      reconciliation.markerIds.push(...markerIds(src.text));
+      reconciliation.sources.push({ path: src.path, marked: r.marked.length, strong: r.strong.length, weak: r.weak.length, extractorGaps: gaps.length });
+    }
+    if (reconciliation.extractorGaps) warnings.push({ code: "extractor-gap", message: `independent reconciliation found ${reconciliation.extractorGaps} requirement-like line(s) the primary extractor had missed; they were added to the retained safeguards. Review them in the plan.` });
+    model = { name: h1 ?? basename(root), reconciliation, pins: built.pins, safeguards: built.safeguards, sourcesSha: sha256(sources.map((s) => `${s.path}:${s.sha}`).join("|")), sources: sources.map((s) => ({ path: s.path, sha: s.sha })) };
     if (conflicts.length) warnings.push({ code: "conflicting-sections", message: `same-named sections differ between files: ${conflicts.map((c) => `"${c.heading}" (${c.files.join(" vs ")})`).join("; ")}. Both versions are preserved; the owner/lead must reconcile.` });
     if (model.safeguards.length > profile.instructionBudget.safeguardLinesWarnAbove) warnings.push({ code: "large-safeguard-block", message: `${model.safeguards.length} safeguard lines retained in the instruction file (over ${profile.instructionBudget.safeguardLinesWarnAbove}). Safety wins over size; review for consolidation.` });
   }
