@@ -3,7 +3,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { PmError, atomicWrite, cmpSemver, git, isDir, nowIso, readJson, semver, sha256File, walk, writeJson } from "./util.mjs";
+import { PmError, atomicWrite, cmpSemver, git, gitBuffer, isDir, nowIso, readJson, semver, sha256File, walk, writeJson } from "./util.mjs";
 import { withLock } from "./lock.mjs";
 
 export const DEFAULT_SOURCE = "https://github.com/wbg74dbzdc-pixel/ai-agent-skills";
@@ -88,12 +88,12 @@ export function installRevision({ claudeDir, dir, commit, validation, dryRun = t
       rmSync(staging, { recursive: true, force: true });
       mkdirSync(staging, { recursive: true });
       for (const f of validation.files) {
-        const content = git(dir, ["show", `${commit}:${f}`]);
+        const content = gitBuffer(dir, ["show", `${commit}:${f}`]);
         if (!content.ok) throw new PmError("READ_FAILED", `cannot read ${f} at ${commit}`);
         const rel = f.slice(validation.published.length + 1);
         const dest = join(staging, ...rel.split("/"));
         mkdirSync(join(dest, ".."), { recursive: true });
-        atomicWrite(dest, `${content.out}\n`);
+        atomicWrite(dest, content.out);
       }
       const hashes = {};
       for (const rel of walk(staging)) hashes[rel] = sha256File(join(staging, rel));

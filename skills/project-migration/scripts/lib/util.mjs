@@ -153,6 +153,12 @@ export function git(cwd, args, { env = {}, input } = {}) {
   return { ok: r.status === 0, code: r.status, out: (r.stdout || "").trimEnd(), err: (r.stderr || "").trim() };
 }
 
+// Raw bytes of a command's stdout (for git blobs: never decode, trim or re-encode).
+export function gitBuffer(cwd, args) {
+  const r = spawnSync("git", args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 256 << 20 });
+  return { ok: r.status === 0, out: r.stdout, err: (r.stderr || "").toString().trim() };
+}
+
 export function parseArgs(argv, { booleans = [] } = {}) {
   const flags = {};
   const positional = [];

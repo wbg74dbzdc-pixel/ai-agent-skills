@@ -101,3 +101,20 @@ test("unapproved, draft-looking and downgrade targets are refused", () => {
   p = pm(["plan", ahead, "--target", "4.0.0", "--update-pins", "--json", "--claude-dir", home]);
   assert.equal(p.code, 2); assert.ok(p.json.blockers.some((b) => b.code === "incompatible-upgrade"));
 });
+
+test("installed snapshot files are byte-identical to the approved git blobs (CRLF, no trailing newline)", () => {
+  const home = claudeHome(); const root = tmp2();
+  put(root, "governance/VERSION.json", JSON.stringify({ standards_version: "4.0.0", published_path: "governance/ai-agent-standards", constitution: "governance/ai-agent-standards/constitution.md" }));
+  writeFileSync(join(root, "governance/ai-agent-standards/constitution.md"), Buffer.from("# C\r\n\r\nline without final newline"));
+  sh(root, "git", ["init", "-q", "-b", "main"]); sh(root, "git", ["add", "-A"]); sh(root, "git", ["commit", "-q", "-m", "i"]);
+  const commit = sh(root, "git", ["rev-parse", "HEAD"]).out;
+  ledger(home, [{ version: "4.0.0", commit, approved_by: "owner", approved_at: "2026-12-09" }]);
+  authorize(home, "global", "global-install");
+  const r = pm(["sync", "install", "--source", root, "--apply", "--claude-dir", home, "--json"]);
+  assert.equal(r.code, 0, r.out + r.err);
+  const cur = JSON.parse(readFileSync(join(home, "governance", "current.json"), "utf8"));
+  assert.ok(readFileSync(join(cur.path, "constitution.md")).equals(Buffer.from("# C\r\n\r\nline without final newline")));
+});
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+function tmp2() { const d = mkdtempSync(join(tmpdir(), "snap-")); mkdirSync(join(d, "governance/ai-agent-standards"), { recursive: true }); return d; }
