@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeHome, ordinaryProject, pm, put, sh, standardsRepo } from "./fixtures.mjs";
-import { authorize, migrate, read } from "./helpers.mjs";
+import { authorize, grepFiles, migrate, read } from "./helpers.mjs";
 
 const ledger = (home, entries) => { mkdirSync(join(home, "governance"), { recursive: true }); writeFileSync(join(home, "governance", "approved-standards.json"), JSON.stringify({ schema: 1, approved: entries })); };
 
@@ -84,7 +84,7 @@ test("outdated pin: layout migrates, pin stays; pin update needs its own authori
   assert.match(read(root, "CLAUDE.md"), /Constitution version `4\.0\.0`/);
   assert.ok(r.json.report.checks.find((c) => c.name === "governance-pin-preserved-or-authorized").detail.includes("authorization"));
   // history of the old pin is preserved in the verbatim legacy copy
-  assert.match(sh(root, "grep", ["-r", "1.5.0", ".project/legacy"]).out, /1\.5\.0/);
+  assert.equal(grepFiles(root, ".project/legacy", /1\.5\.0/).length, 1);
   // rerun is a no-op
   assert.equal(migrate(home, root, ["--target", "4.0.0", "--update-pins"]).json.status, "up-to-date");
 });

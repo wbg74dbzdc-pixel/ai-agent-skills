@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ORDINARY_CLAUDE, claudeHome, gitInit, ordinaryProject, pm, put, sh, tmp } from "./fixtures.mjs";
-import { authorize, digest, full, gitStatus, has, migrate, read, state } from "./helpers.mjs";
+import { authorize, copyDir, digest, full, gitStatus, grepFiles, has, list, migrate, read, state, walkFiles } from "./helpers.mjs";
 
 test("ordinary migration: preserves code, minimizes CLAUDE.md, keeps safeguards, verifies", () => {
   const root = ordinaryProject(); const home = claudeHome();
@@ -24,7 +24,7 @@ test("ordinary migration: preserves code, minimizes CLAUDE.md, keeps safeguards,
   assert.match(claude, /Constitution version `1\.5\.0`/);
   // verbatim original preserved, knowledge modular and indexed
   assert.ok(has(root, ".project/knowledge/index.json"));
-  const legacy = sh(root, "ls", [".project/legacy"]).out;
+  const legacy = list(root, ".project/legacy").join("\n");
   assert.match(legacy, /^CLAUDE\.md\.[0-9a-f]{8}$/);
   assert.equal(read(root, `.project/legacy/${legacy}`), ORDINARY_CLAUDE);
   const s = pm(["kb", "search", root, "build", "and", "test", "--json"]);
@@ -137,8 +137,8 @@ test("later edits to migrated files are quarantined, not lost, on rollback", () 
   const rb = pm(["rollback", root, "--json"]);
   assert.equal(rb.code, 0, rb.out);
   assert.ok(rb.json.actions.some((a) => a.action === "restored-after-quarantining-later-edit"));
-  assert.match(sh(root, "ls", [".project/migration"]).out, /m-/);
-  const q = sh(root, "find", [".project/migration", "-name", "CLAUDE.md", "-path", "*quarantine*"]).out;
+  assert.ok(list(root, ".project/migration").some((d) => d.startsWith("m-")));
+  const q = walkFiles(root, ".project/migration").filter((f) => /quarantine/.test(f) && f.endsWith("CLAUDE.md"))[0];
   assert.ok(q, "quarantined copy exists");
 });
 
@@ -198,7 +198,7 @@ test("conflicting same-named sections are both preserved and flagged", () => {
   assert.ok(plan.json.warnings.some((w) => w.code === "conflicting-sections"));
   const r = migrate(home, root);
   assert.equal(r.code, 0, r.out);
-  const all = sh(root, "grep", ["-rl", "--exclude=index.json", "jest\\|vitest", ".project/knowledge"]).out.split("\n");
+  const all = grepFiles(root, ".project/knowledge", /jest|vitest/, { exclude: ["index.json"] });
   assert.equal(all.length, 2);
 });
 
@@ -233,7 +233,7 @@ test("special-handling exclusion list blocks a project by name", () => {
 test("backup copies and worktrees are classified and never migrated", () => {
   const root = ordinaryProject(); const home = claudeHome();
   const bak = `${root}-backup`;
-  sh(tmp(), "cp", ["-r", root, bak]);
+  copyDir(root, bak);
   const wt = `${root}-wt`;
   sh(root, "git", ["worktree", "add", "-q", wt, "-b", "feature-x"]);
   const parent = join(root, "..");

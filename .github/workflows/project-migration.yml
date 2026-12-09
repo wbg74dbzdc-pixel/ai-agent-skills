@@ -1,19 +1,25 @@
-name: project-migration-tests
+name: project-migration tests
+
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   test:
+    name: node-tests-${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout (no persistent credentials)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          node-version: 22
-      - run: node --test tests/project-migration/
+          persist-credentials: false
+      - name: Run project-migration tests (runner's preinstalled Node)
+        run: node --test "tests/project-migration/*.test.mjs"
