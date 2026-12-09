@@ -57,7 +57,7 @@ export function readSource(path) {
 // Confine a repo-supplied relative path to the project root. Throws on anything that could escape, including
 // Windows-only tricks (drive letters, UNC, device names, alternate data streams, trailing dots/spaces) and links:
 // the deepest existing ancestor is resolved through symlinks and junctions and must still be inside the real root.
-const WIN_DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?$/i;
+const WIN_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?$/i;
 export function safeJoin(root, rel) {
   const bad = (why) => new PmError("UNSAFE_PATH", `refusing unsafe path (${why}): ${JSON.stringify(String(rel)).slice(0, 120)}`);
   if (typeof rel !== "string" || !rel) throw bad("empty");

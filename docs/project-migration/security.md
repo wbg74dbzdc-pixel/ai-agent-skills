@@ -15,7 +15,15 @@
 
 ## Locks
 
-Exclusive lock files hold pid, host and start time. A lock is stale when its process is gone on this machine, or when it is older than six hours (`PM_LOCK_MAX_AGE_MS`), which covers reused pids and locks left by other machines on synced folders. Leftover takeover markers expire after 30 seconds. A live, recent lock is never displaced; the caller gets exit code 75.
+Exclusive lock files hold pid, host and start time, but staleness is judged from the file's modification time, not from claims inside it (a committed hostile lock cannot pin a project). A lock is stale when its process is gone on this machine, when it is older than six hours (`PM_LOCK_MAX_AGE_MS`, minimum one minute), or when it names another host and is older than ten minutes. Leftover takeover markers expire after 30 seconds. A live, recent lock is never displaced; the caller gets exit code 75.
+
+## Run records, resume and rollback
+
+At apply time a record (run id, canonical root, plan hash, plan-file hash, tree-before hash) is written under `~/.claude/state/runs/`, outside the project. `resume` requires that record, a plan file and checkpoint matching it, and a live authorization for that exact plan hash; `rollback` requires the record and acts only on paths in the hash-verified plan. A run with no record (for example a plan/journal supplied by a cloned repo) is refused. Resume also refuses when files the plan was based on changed after the interruption. `.project` and `.project/migration` must be real directories inside the project.
+
+## Known limits of the authorization ledger (review #2, C6)
+
+The ledger is not a security boundary against an agent that can run commands: it can append a re-sealed forged entry, truncate the tail undetectably, or choose a different `--claude-dir`/`CLAUDE_CONFIG_DIR`. The only real controls are the human permission prompt for `authorize` and `migrate --apply`, and permission deny rules on `~/.claude/state/` and `~/.claude/governance/`. These are not automated here.
 
 ## Not covered
 

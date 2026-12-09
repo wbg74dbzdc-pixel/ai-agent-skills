@@ -71,13 +71,13 @@ export function verifyMigration({ root, profile, migDir, plan, verifyCommand = n
   // 4. Project safeguards recomputed from the preserved original and looked up in the instruction files on disk.
   if (plan.model) {
     const instrText = ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"].filter((f) => exists(join(root, f))).map((f) => readFileSync(join(root, f), "utf8")).join("\n");
-    const instrLines = new Set(instrText.split(/\r?\n/).map((l) => l.replace(/\s+$/, "")));
+    const instrLines = new Set(instrText.split(/\r?\n/).map(normalizeLine)); // same normalization the builder dedupes with
     let required = plan.model.safeguards;
     if (plan.mode === "fresh") {
       required = [];
       for (const src of sources) { const lf = join(root, `${profile.legacyDir}/${src.path.replace(/[\\/]/g, "__")}.${src.sha.slice(0, 8)}`); if (exists(lf)) required.push(...safeguardLinesOf(readFileSync(lf, "utf8").replace(/^\uFEFF/, ""), profile)); }
     }
-    const missing = required.filter((l) => normalizeLine(l).length >= 3 && !instrLines.has(l.replace(/\s+$/, "")));
+    const missing = required.filter((l) => normalizeLine(l).length >= 3 && !instrLines.has(normalizeLine(l)));
     add("safeguards-retained", missing.length === 0, missing.length ? `${missing.length} safeguard line(s) missing from the instruction file, e.g. "${missing[0].trim().slice(0, 80)}"` : `${required.length} safeguard line(s) recomputed from the preserved originals are present verbatim`);
     const pinsKept = plan.pins.update ? true : plan.model.pins.length === 0 || plan.model.pins.every((p) => instrText.includes(p));
     add("governance-pin-preserved-or-authorized", pinsKept, plan.pins.update ? `pin updated to ${plan.pins.update.to} under recorded authorization` : "pin lines unchanged");

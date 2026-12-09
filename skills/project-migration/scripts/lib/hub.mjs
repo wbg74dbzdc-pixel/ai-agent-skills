@@ -3,6 +3,7 @@
 // outbox (and, on request, a local hub clone). It never commits, pushes, or invents project ids.
 import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { PmError, atomicWrite, git, isDir, nowIso, readJson, readText, slugify, writeJson } from "./util.mjs";
 import { parseFrontmatter, renderFrontmatter } from "./frontmatter.mjs";
 import { withLock } from "./lock.mjs";
@@ -80,7 +81,7 @@ export function copyToHubClone(claudeDir, hubRepo) {
 // Machine-local portfolio index: one small JSON file per project, so independent migrations never contend.
 export function recordStatus(claudeDir, root, record) {
   const dir = join(claudeDir, "state", "migrations");
-  const file = join(dir, `${slugify(basename(root))}-${slugify(root).slice(-8)}.json`);
+  const file = join(dir, `${slugify(basename(root))}-${createHash("sha256").update(resolve(root).toLowerCase()).digest("hex").slice(0, 10)}.json`);
   writeJson(file, { root, ...record, updatedAt: nowIso() });
   return file;
 }

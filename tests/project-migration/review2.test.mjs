@@ -89,3 +89,12 @@ test("repeat install writes no empty manifest, so uninstall after it still undoe
   assert.equal(un.code, 0, un.out + un.err);
   assert.ok(!existsSync(join(home, "skills", "project-migration")));
 });
+
+import { put } from "./fixtures.mjs";
+test("near-duplicate safeguard lines (case/whitespace) do not cause a false verify failure", () => {
+  const root = ordinaryProject(); const home = claudeHome();
+  put(root, "CLAUDE.md", `${readFileSync(join(root, "CLAUDE.md"), "utf8")}\n\n- Never push to main\n- NEVER  push to main\n`);
+  authorize(home, root);
+  const r = migrate(home, root);
+  assert.equal(r.code, 0, r.out + r.err);
+});
