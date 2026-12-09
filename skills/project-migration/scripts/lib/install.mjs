@@ -2,7 +2,7 @@
 // symlinks (symlinks need elevated rights on Windows). Every touched existing file is backed up; uninstall reverses
 // the recorded manifest. settings.json is never modified.
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PmError, atomicWrite, nowIso, randomId, readJson, readText, sha256, sha256File, walk, writeJson, rmEmptyDirs } from "./util.mjs";
 import { withLock } from "./lock.mjs";
@@ -43,11 +43,13 @@ export function planInstall(claudeDir) {
 }
 
 export function applyInstall(claudeDir, { apply = false } = {}) {
-  const plan = planInstall(claudeDir);
-  const summary = { claudeDir, operations: plan.ops.map((o) => ({ op: o.op, path: o.path })), settingsUntouched: true };
+  const dry = planInstall(claudeDir);
+  const summary = { claudeDir, operations: dry.ops.map((o) => ({ op: o.op, path: o.path })), settingsUntouched: true };
   if (!apply) return { applied: false, ...summary };
   if (!isAuthorized(claudeDir, "global", "global-install")) throw new PmError("UNAUTHORIZED", "global install needs a recorded owner authorization: `authorize --scope global-install --by \"<owner instruction>\"`");
   return withLock(join(claudeDir, ".pm-install.lock"), "global install", () => {
+    const plan = planInstall(claudeDir); // re-planned under the lock so a racing install cannot make this one stale
+    if (!plan.ops.length) return { applied: false, nothingToDo: true, ...summary, operations: [] };
     const id = randomId("install");
     const bdir = join(claudeDir, "backups", id);
     const manifest = { id, at: nowIso(), files: [] };
@@ -68,20 +70,36 @@ export function applyInstall(claudeDir, { apply = false } = {}) {
   });
 }
 
+const INSTALL_ID = /^install-[a-z0-9]+-[a-f0-9]{6}$/;
+const inside = (base, p) => { const r = relative(resolve(base), resolve(p)); return r !== "" && !r.startsWith("..") && !isAbsolute(r); };
+
 export function uninstall(claudeDir, { id = null } = {}) {
+  if (!isAuthorized(claudeDir, "global", "global-install")) throw new PmError("UNAUTHORIZED", "uninstall needs the global-install authorization");
   const root = join(claudeDir, "backups");
-  const ids = existsSync(root) ? readdirSync(root).filter((d) => d.startsWith("install-")).sort() : [];
-  const pick = id ?? ids[ids.length - 1];
+  const load = (d) => readJson(join(root, d, "manifest.json"));
+  if (id !== null && !INSTALL_ID.test(id)) throw new PmError("BAD_INSTALL_ID", `install id ${JSON.stringify(id)} is not valid`);
+  const ids = existsSync(root) ? readdirSync(root).filter((d) => INSTALL_ID.test(d)).sort() : [];
+  // Skip empty manifests (older versions wrote them for no-op installs): the latest install that changed something is the one to undo.
+  const pick = id ?? [...ids].reverse().find((d) => (load(d)?.files ?? []).length > 0);
   if (!pick) throw new PmError("NO_INSTALL", "no recorded installation to roll back");
-  const manifest = readJson(join(root, pick, "manifest.json"));
-  if (!manifest) throw new PmError("NO_MANIFEST", `manifest for ${pick} missing`);
+  const manifest = load(pick);
+  if (!manifest || manifest.id !== pick || !Array.isArray(manifest.files)) throw new PmError("NO_MANIFEST", `manifest for ${pick} missing or malformed`);
+  // The manifest is data on disk: every path in it must stay inside the Claude directory and every backup inside this install's backup folder.
+  for (const f of manifest.files) {
+    if (typeof f.path !== "string" || !inside(claudeDir, f.path)) throw new PmError("UNSAFE_MANIFEST", `manifest path ${JSON.stringify(f.path)} is outside ${claudeDir}; refusing`);
+    if (f.before !== null && (typeof f.backup !== "string" || !inside(join(root, pick), f.backup))) throw new PmError("UNSAFE_MANIFEST", `backup path ${JSON.stringify(f.backup)} is outside the backup folder; refusing`);
+    if (resolve(f.path) === resolve(claudeDir, "settings.json")) throw new PmError("UNSAFE_MANIFEST", "manifest would touch settings.json; refusing");
+  }
   return withLock(join(claudeDir, ".pm-install.lock"), "global uninstall", () => {
     const actions = [];
     for (const f of [...manifest.files].reverse()) {
       const now = existsSync(f.path) ? sha256File(f.path) : null;
       if (now !== f.after && now !== null) { actions.push({ path: f.path, action: "skipped: changed since install" }); continue; }
       if (f.before === null) { rmSync(f.path, { force: true }); rmEmptyDirs(dirname(f.path), claudeDir); actions.push({ path: f.path, action: "removed" }); }
-      else { cpSync(f.backup, f.path); actions.push({ path: f.path, action: "restored" }); }
+      else {
+        if (!existsSync(f.backup) || sha256File(f.backup) !== f.before) { actions.push({ path: f.path, action: "skipped: backup missing or altered" }); continue; }
+        cpSync(f.backup, f.path); actions.push({ path: f.path, action: "restored" });
+      }
     }
     return { rolledBack: pick, actions };
   });

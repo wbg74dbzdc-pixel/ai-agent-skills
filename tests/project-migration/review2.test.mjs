@@ -51,3 +51,41 @@ test("resume refuses when a not-yet-written source changed after the crash", () 
   const r = pm(["resume", root, "--claude-dir", home, "--json"]);
   assert.notEqual(r.code, 0);
 });
+
+import { existsSync, mkdirSync } from "node:fs";
+import { tmp } from "./fixtures.mjs";
+
+test("separation-report --out refuses a sibling folder that merely shares the project's name prefix", () => {
+  const root = ordinaryProject(); const sibling = `${root}-evil`; mkdirSync(join(sibling, ".project"), { recursive: true });
+  const r = pm(["separation-report", root, "--out", join(sibling, ".project", "x.md")]);
+  assert.notEqual(r.code, 0);
+  assert.ok(!existsSync(join(sibling, ".project", "x.md")));
+});
+
+test("uninstall refuses a tampered manifest (path outside .claude, bad id, settings.json) and needs authorization", () => {
+  const home = claudeHome(); authorize(home, "x", "global-install");
+  assert.equal(pm(["install", "--apply", "--json", "--claude-dir", home]).code, 0);
+  const bdir = join(home, "backups"); const id = readdirSync(bdir).find((d) => d.startsWith("install-"));
+  const mf = join(bdir, id, "manifest.json"); const m = JSON.parse(readFileSync(mf, "utf8"));
+  const victim = join(tmp("victim-"), "v.txt"); writeFileSync(victim, "keep");
+  m.files.push({ path: victim, before: null, after: null });
+  writeFileSync(mf, JSON.stringify(m));
+  const r = pm(["uninstall", "--json", "--claude-dir", home]);
+  assert.notEqual(r.code, 0); assert.match(r.out + r.err, /UNSAFE_MANIFEST/);
+  assert.equal(readFileSync(victim, "utf8"), "keep");
+  const bad = pm(["uninstall", "--id", "../../x", "--json", "--claude-dir", home]);
+  assert.match(bad.out + bad.err, /BAD_INSTALL_ID/);
+  const noauth = pm(["uninstall", "--json", "--claude-dir", claudeHome()]);
+  assert.match(noauth.out + noauth.err, /UNAUTHORIZED/);
+});
+
+test("repeat install writes no empty manifest, so uninstall after it still undoes the real install", () => {
+  const home = claudeHome(); authorize(home, "x", "global-install");
+  pm(["install", "--apply", "--json", "--claude-dir", home]);
+  const again = pm(["install", "--apply", "--json", "--claude-dir", home]);
+  assert.equal(again.code, 0);
+  assert.equal(readdirSync(join(home, "backups")).filter((d) => d.startsWith("install-")).length, 1);
+  const un = pm(["uninstall", "--json", "--claude-dir", home]);
+  assert.equal(un.code, 0, un.out + un.err);
+  assert.ok(!existsSync(join(home, "skills", "project-migration")));
+});

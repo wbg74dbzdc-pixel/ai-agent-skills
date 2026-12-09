@@ -1,10 +1,11 @@
 // Standards synchronization: resolve a revision, validate it against the owner's approval ledger, install it
 // as an immutable versioned snapshot, and classify project pins. Never adopts anything that is not on the ledger.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { PmError, atomicWrite, cmpSemver, git, gitBuffer, isDir, nowIso, readJson, semver, sha256File, walk, writeJson } from "./util.mjs";
 import { withLock } from "./lock.mjs";
+import { isAuthorized } from "./authz.mjs";
 
 export const DEFAULT_SOURCE = "https://github.com/wbg74dbzdc-pixel/ai-agent-skills";
 export const govDir = (claudeDir) => join(claudeDir, "governance");
@@ -17,6 +18,7 @@ export function loadLedger(claudeDir) {
 
 // A source is a local git checkout or a remote URL. Remote fetches are shallow and pinned to an exact ref when given.
 export function resolveSource(source, ref) {
+  if (/^-/.test(String(source)) || (ref && /^-/.test(String(ref)))) throw new PmError("BAD_SOURCE", "source and ref must not start with '-'");
   const local = isDir(resolve(source)) && existsSync(join(resolve(source), ".git"));
   if (local) {
     const dir = resolve(source);
@@ -29,11 +31,11 @@ export function resolveSource(source, ref) {
     return { dir, commit: head.out, checkout: false, temp: null };
   }
   const temp = mkdtempSync(join(tmpdir(), "pm-standards-"));
-  const clone = git(temp, ["clone", "--quiet", "--no-checkout", "--depth", "1", source, "repo"]);
+  const clone = git(temp, ["clone", "--quiet", "--no-checkout", "--depth", "1", "--", source, "repo"]);
   if (!clone.ok) { rmSync(temp, { recursive: true, force: true }); throw new PmError("FETCH_FAILED", `could not fetch ${source}: ${clone.err}`); }
   const dir = join(temp, "repo");
   if (ref) {
-    const f = git(dir, ["fetch", "--quiet", "--depth", "1", "origin", ref]);
+    const f = git(dir, ["fetch", "--quiet", "--depth", "1", "origin", "--", ref]);
     if (!f.ok) { rmSync(temp, { recursive: true, force: true }); throw new PmError("REF_NOT_FOUND", `ref ${ref} not fetchable: ${f.err}`); }
     git(dir, ["checkout", "--quiet", "FETCH_HEAD"]);
   } else git(dir, ["checkout", "--quiet", "HEAD"]);
@@ -72,8 +74,19 @@ export function validateRevision({ dir, commit, ledger, requireVersion }) {
   add("not-draft", !status || /^(approved|published|final)$/i.test(status), `manifest status=${status ?? "(absent: legacy manifest, ledger decides)"}`);
   const entry = (ledger.approved ?? []).find((a) => a.version === manifest.standards_version);
   add("owner-approval-recorded", Boolean(entry), entry ? `approved ${entry.approved_at ?? ""} by ${entry.approved_by ?? "owner"}` : `version ${manifest.standards_version} is not in the approval ledger`);
+  add("approval-has-commit", Boolean(entry?.commit), entry?.commit ? "approval pins an exact commit" : "approval entry has no commit; an approval must pin the exact revision");
   if (entry?.commit) add("commit-matches-approval", entry.commit === commit, `approved ${entry.commit.slice(0, 10)} vs source ${commit.slice(0, 10)}`);
   return { ok: blockers.length === 0, checks, blockers, manifest, published, files, entry };
+}
+
+export function snapshotProblems(dir) {
+  const rev = readJson(join(dir, "REVISION.json"));
+  if (!rev?.files) return ["REVISION.json unreadable"];
+  const bad = [];
+  for (const [rel, sha] of Object.entries(rev.files)) { const f = join(dir, ...rel.split("/")); if (!existsSync(f) || sha256File(f) !== sha) bad.push(rel); }
+  const present = new Set(walk(dir)); present.delete("REVISION.json");
+  for (const rel of present) if (!(rel in rev.files) && !(rel.replace(/\\/g, "/") in rev.files)) bad.push(`unexpected ${rel}`);
+  return bad;
 }
 
 export function installRevision({ claudeDir, dir, commit, validation, dryRun = true }) {
@@ -81,6 +94,7 @@ export function installRevision({ claudeDir, dir, commit, validation, dryRun = t
   const version = validation.manifest.standards_version;
   const target = join(govDir(claudeDir), `${version}-${commit.slice(0, 10)}`);
   const plan = { version, commit, target, files: validation.files.length, alreadyInstalled: existsSync(join(target, "REVISION.json")) };
+  if (plan.alreadyInstalled) { const bad = snapshotProblems(target); if (bad.length) throw new PmError("SNAPSHOT_CORRUPT", `existing snapshot ${target} does not match its REVISION.json (${bad.slice(0, 3).join(", ")}); refusing to reuse it`); }
   if (dryRun) return { ...plan, applied: false };
   return withLock(join(govDir(claudeDir), ".lock"), `install standards ${version}`, () => {
     if (!plan.alreadyInstalled) {
@@ -98,8 +112,8 @@ export function installRevision({ claudeDir, dir, commit, validation, dryRun = t
       const hashes = {};
       for (const rel of walk(staging)) hashes[rel] = sha256File(join(staging, rel));
       writeJson(join(staging, "REVISION.json"), { version, commit, source: validation.manifest.source_repository ?? null, installedAt: nowIso(), files: hashes });
-      cpSync(staging, target, { recursive: true });
-      rmSync(staging, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true }); // only reachable when no complete snapshot exists (REVISION.json is written last)
+      renameSync(staging, target);
     }
     const prev = readJson(currentPath(claudeDir));
     writeJson(currentPath(claudeDir), { version, commit, path: target, previous: prev && prev.version !== version ? { version: prev.version, commit: prev.commit, path: prev.path } : prev?.previous ?? null, updatedAt: nowIso() });
@@ -108,12 +122,18 @@ export function installRevision({ claudeDir, dir, commit, validation, dryRun = t
 }
 
 export function rollbackRevision(claudeDir) {
+  if (!isAuthorized(claudeDir, "global", "global-install")) throw new PmError("UNAUTHORIZED", "changing the active standards revision needs the global-install authorization");
   return withLock(join(govDir(claudeDir), ".lock"), "rollback standards pointer", () => {
     const cur = readJson(currentPath(claudeDir));
     if (!cur?.previous) throw new PmError("NO_PREVIOUS", "no previous standards revision recorded");
-    if (!existsSync(cur.previous.path)) throw new PmError("PREVIOUS_MISSING", `previous snapshot missing: ${cur.previous.path}`);
-    writeJson(currentPath(claudeDir), { ...cur.previous, path: cur.previous.path, previous: null, rolledBackFrom: cur.version, updatedAt: nowIso() });
-    return { restored: cur.previous.version, from: cur.version };
+    const prev = cur.previous;
+    const rel = typeof prev.path === "string" ? relative(resolve(govDir(claudeDir)), resolve(prev.path)) : "..";
+    if (rel.startsWith("..") || isAbsolute(rel) || rel.includes("/") || rel.includes("\\")) throw new PmError("UNSAFE_PREVIOUS", `previous snapshot path ${JSON.stringify(prev.path)} is not directly inside the governance folder`);
+    if (!existsSync(prev.path)) throw new PmError("PREVIOUS_MISSING", `previous snapshot missing: ${prev.path}`);
+    const bad = snapshotProblems(prev.path);
+    if (bad.length) throw new PmError("SNAPSHOT_CORRUPT", `previous snapshot does not match its REVISION.json (${bad.slice(0, 3).join(", ")})`);
+    writeJson(currentPath(claudeDir), { ...prev, previous: null, rolledBackFrom: cur.version, updatedAt: nowIso() });
+    return { restored: prev.version, from: cur.version };
   });
 }
 
