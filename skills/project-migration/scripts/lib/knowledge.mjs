@@ -2,6 +2,8 @@
 import { join } from "node:path";
 import { isFile, normalizeLine, readJson, readText, safeJoin, sha256, slugify } from "./util.mjs";
 import { renderFrontmatter } from "./frontmatter.mjs";
+import { safeguardLinesOf, safeguardUnits } from "./safeguards.mjs";
+export { safeguardLinesOf };
 
 const STOP = new Set("the a an and or of to in for on with is are be by this that it as at from not do if use when then than into any all can will must should".split(" "));
 
@@ -23,50 +25,6 @@ export function splitSections(text) {
   return sections;
 }
 
-const norm = (l) => l.replace(/[\u2018\u2019\u02bc]/g, "'");
-const STRICT_TITLE = /^\W*(project\s+)?(safeguards?|guardrails?|rules|constraints|boundaries|non-negotiables?|safety)\b/i;
-const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
-
-// Safeguard-bearing lines: lines matching the profile pattern, every line under a safeguard-titled heading (any depth),
-// and the line that follows a very short hit (e.g. a bare "Never" followed by its object). Biased to over-retain.
-export function classify(section, profile, isFirstHeading) {
-  const headingRe = new RegExp(profile.safeguardHeading, "i");
-  const lineRe = new RegExp(profile.safeguardLine, "i");
-  const headingHit = headingRe.test(section.heading);
-  const hits = new Set();
-  let fence = false;
-  let safeLevel = null;
-  let carry = false;
-  section.lines.forEach((raw, i) => {
-    const l = norm(raw);
-    if (/^\s*(```|~~~)/.test(l)) { fence = !fence; return; }
-    const h = !fence && HEADING.exec(l);
-    if (h) {
-      const level = h[1].length;
-      if (safeLevel !== null && level <= safeLevel) safeLevel = null;
-      if (safeLevel === null && i > 0 && headingRe.test(h[2])) safeLevel = level;
-      carry = false;
-      return;
-    }
-    if (!l.trim()) { carry = false; return; }
-    const hit = lineRe.test(l);
-    if (hit || safeLevel !== null || carry) hits.add(i);
-    carry = hit && l.trim().split(/\s+/).length <= 3;
-  });
-  const exempt = isFirstHeading && !STRICT_TITLE.test(section.heading);
-  return { safeguardSection: headingHit && !exempt, safeguardLines: [...hits].sort((a, b) => a - b).map((i) => section.lines[i]) };
-}
-
-// Safeguard lines of one document, computed the same way the builder does; verification calls this on the preserved original.
-export function safeguardLinesOf(text, profile) {
-  const out = [];
-  splitSections(text).forEach((sec, idx) => {
-    const c = classify(sec, profile, idx === 0 && sec.level === 1 && !sec.preamble);
-    for (const l of c.safeguardSection ? sec.lines.filter((x) => x.trim()) : c.safeguardLines) out.push(l.replace(/\s+$/, ""));
-  });
-  return out;
-}
-
 export function termsOf(text, limit = 48) {
   const freq = new Map();
   for (const w of text.toLowerCase().match(/[\p{L}][\p{L}\p{N}_-]{2,}/gu) ?? []) if (!STOP.has(w)) freq.set(w, (freq.get(w) ?? 0) + 1);
@@ -80,11 +38,15 @@ export function buildKnowledge({ sources, profile, pinLines }) {
   const seenIds = new Set();
   const seenSafe = new Set();
   const conflicts = [];
+  const coverage = [];
   const headingIndex = new Map();
   for (const src of sources) {
     const sections = splitSections(src.text);
+    const sg = safeguardUnits(src.text, profile);
+    coverage.push({ path: src.path, keptUnits: sg.keptUnits, totalUnits: sg.totalUnits });
+    for (const l of sg.lines) { const n = normalizeLine(l); if (n && !seenSafe.has(n)) { seenSafe.add(n); safeguards.push(l); } }
     sections.forEach((sec, idx) => {
-      const c = classify(sec, profile, idx === 0 && sec.level === 1 && !sec.preamble);
+      const hasSafeguard = sg.units.some((u) => u.start >= sec.start && u.start <= sec.end);
       let id = `K-${slugify(src.path.replace(/\.md$/i, ""))}-${slugify(sec.heading)}`;
       const body = sec.text;
       const bodySha = sha256(body);
@@ -96,20 +58,15 @@ export function buildKnowledge({ sources, profile, pinLines }) {
       const rel = `${profile.knowledgeDir}/${id.slice(2)}.md`;
       const front = renderFrontmatter({
         id, title: sec.heading, kind: "instruction-section", source: `${src.path}#L${sec.start}-L${sec.end}`,
-        source_sha: src.sha, section_sha: bodySha, safeguard: c.safeguardSection || c.safeguardLines.length > 0 ? "retained-in-instructions" : "no",
+        source_sha: src.sha, section_sha: bodySha, safeguard: hasSafeguard ? "retained-in-instructions" : "no",
       });
       knowledge.push({ id, path: rel, title: sec.heading, kind: "instruction-section", content: `${front}\n${body}\n`, source: src.path, terms: termsOf(body), summary: body.split("\n").find((l, i) => i > 0 && l.trim() && !l.startsWith("#"))?.trim().slice(0, 160) ?? "" });
-      const keep = c.safeguardSection ? sec.lines.filter((l) => l.trim()) : c.safeguardLines;
-      for (const l of keep) {
-        const n = normalizeLine(l);
-        if (n && !seenSafe.has(n)) { seenSafe.add(n); safeguards.push(l.replace(/\s+$/, "")); }
-      }
     });
   }
   const pins = [];
   const seenPin = new Set();
   for (const l of pinLines) { const n = normalizeLine(l); if (!seenPin.has(n)) { seenPin.add(n); pins.push(l.replace(/\s+$/, "")); } }
-  return { knowledge, safeguards, pins, conflicts };
+  return { knowledge, safeguards, pins, conflicts, coverage };
 }
 
 export function indexEntryFromFile(root, rel, kind) {
