@@ -9,7 +9,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { PmError, atomicWrite, findSecretLike, nowIso, randomId, readJson, rmEmptyDirs, sha256, safeJoin, writeJson } from "./util.mjs";
+import { PmError, atomicWrite, findSecretLike, gitBuffer, nowIso, randomId, readJson, rmEmptyDirs, sha256, safeJoin, writeJson } from "./util.mjs";
 import { inspectProject, treeDigest } from "./inventory.mjs";
 import { withLock } from "./lock.mjs";
 
@@ -103,6 +103,15 @@ function blockFor(move, slice, headingBytes, eol, offset) {
   return { bytes: Buffer.concat([headNl, Buffer.from(`${L.join(eol)}${eol}${eol}`)]), sha };
 }
 
+// On Windows, git may report a CRLF working file as modified because of autocrlf even though only line endings differ.
+// Treat the file as clean only when it equals HEAD after normalizing line endings; apply and rollback still use the raw bytes.
+function sameAsHeadIgnoringEol(root, rel, full) {
+  const head = gitBuffer(root, ["show", `HEAD:${rel}`]);
+  if (!head.ok) return false;
+  const norm = (b) => Buffer.from(b).toString("latin1").replace(/\r\n/g, "\n");
+  return norm(head.out) === norm(readFileSync(full));
+}
+
 export function buildPlan({ root, claudeDir, map: rawMap }) {
   const map = validateMap(rawMap);
   const blockers = []; const warnings = [];
@@ -117,7 +126,7 @@ export function buildPlan({ root, claudeDir, map: rawMap }) {
     srcFull = safeJoin(root, instr.path);
     if (lstatSync(srcFull).isSymbolicLink()) block("source-is-link", "the source is a link; resolve it by hand first");
     if (instr.encodingProblem) block("unsupported-encoding", `${instr.path} is ${instr.encodingProblem}; convert it to UTF-8 first`);
-    if (inv.git.isRepo && (inv.git.dirty ?? []).some((d) => d.path === instr.path)) block("source-has-uncommitted-changes", `${instr.path} has uncommitted changes; commit or stash them first so the move is isolated and rollback is clean`);
+    if (inv.git.isRepo && (inv.git.dirty ?? []).some((d) => d.path === instr.path) && !sameAsHeadIgnoringEol(root, instr.path, srcFull)) block("source-has-uncommitted-changes", `${instr.path} has uncommitted changes; commit or stash them first so the move is isolated and rollback is clean`);
     if (!instr.encodingProblem && !blockers.some((b) => b.code === "source-is-link")) buf = readFileSync(srcFull);
   }
   const eol = buf && buf.includes(Buffer.from("\r\n")) ? "\r\n" : "\n";
