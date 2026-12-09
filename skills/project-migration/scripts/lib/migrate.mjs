@@ -72,7 +72,7 @@ function applyOps(root, profile, migDir, step, journal, { failAfter, stepIndex }
   if (process.env.PM_FAIL_AFTER_STEP === String(stepIndex)) throw new PmError("INJECTED", `injected failure after step ${stepIndex} (${step.name})`);
 }
 
-export function runMigration({ root, profile, plan, claudeDir, verifyCommand = null, apply = false, replan = null }) {
+export function runMigration({ root, profile, plan, claudeDir, verifyCommand = null, apply = false, replan = null, allowPartialScan = false }) {
   if (!plan.canApply) throw new PmError("BLOCKED", `blocked: ${plan.blockers.map((b) => b.code).join(", ")}`, { blockers: plan.blockers });
   if (plan.noop) return { status: "up-to-date", changed: 0, plan: publicPlan(plan) };
   if (!apply) return { status: "dry-run", changed: 0, plan: publicPlan(plan) };
@@ -82,6 +82,10 @@ export function runMigration({ root, profile, plan, claudeDir, verifyCommand = n
     const fresh = replan();
     if (!fresh.canApply || planHash(fresh) !== planHash(plan)) throw new PmError("PLAN_STALE", "project files changed after the plan was made (or the plan is no longer applicable); nothing was written. Re-run plan and review it.", { blockers: fresh.blockers });
     plan = fresh;
+    // Exact rollback and "nothing else changed" can only be proven for files the scan can see: refuse otherwise.
+    const scan = {};
+    const before = treeDigest(root, { skipPrefixes: IGNORE_PREFIXES(profile), report: scan });
+    if ((scan.truncated || scan.links?.length) && !allowPartialScan) throw new PmError("SCAN_INCOMPLETE", `the project scan is incomplete (${scan.truncated ? "file or depth limit reached" : `${scan.links.length} symlink/junction(s) not followed, e.g. ${scan.links.slice(0, 3).join(", ")}`}); changes there could not be detected or rolled back. Nothing was written. Re-run with --allow-partial-scan only after reviewing them.`);
     const id = randomId("m");
     const migDir = join(migRoot(root, profile), id);
     mkdirSync(migDir, { recursive: true });
@@ -90,7 +94,6 @@ export function runMigration({ root, profile, plan, claudeDir, verifyCommand = n
     writeJson(join(migDir, "plan.json"), saved);
     writeState(root, profile, { id, status: "checkpointing", target: plan.target, profile: profile.id, startedAt: nowIso() });
     // ---- checkpoint -------------------------------------------------------------------------------------------
-    const before = treeDigest(root, { skipPrefixes: IGNORE_PREFIXES(profile) });
     writeJson(join(migDir, "tree-before.json"), before);
     const checkpoint = gitCheckpoint(root, id);
     appendLine(journal, { type: "checkpoint", at: nowIso(), files: Object.keys(before).length, git: checkpoint });

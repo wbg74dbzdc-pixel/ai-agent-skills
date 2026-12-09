@@ -15,7 +15,7 @@ export function renderEssentials(model, profile) {
   out.push(`<!-- pm:managed profile=${profile.id} sources=${model.sourcesSha.slice(0, 12)} -->`);
   out.push(`# ${model.name}`);
   out.push("");
-  out.push(`Project knowledge is file-based under \`${profile.knowledgeDir}/\` (index: \`${profile.indexFile}\`). Retrieve only what the task needs: \`kb search "<terms>"\`, then \`kb get <id>\` (project-migration skill). Do not read whole documents unless the task requires it.`);
+  out.push(`Project knowledge is file-based under \`${profile.knowledgeDir}/\`. Start from the index, \`${profile.indexFile}\` (per file: id, title, summary, search terms), and open only the files that match the task; do not read everything. Claude Code with the project-migration skill can use \`kb search "<terms>"\` then \`kb get <id>\`.`);
   out.push(`Original instruction files are preserved verbatim in \`${profile.legacyDir}/\` for audit and rollback; do not load them routinely.`);
   out.push("");
   out.push("## Governance pin");
@@ -70,7 +70,8 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
   // --- sources -------------------------------------------------------------------------------------------------
   const sourceFiles = instr.filter((f) => f.active && (f.kind === "claude" || f.kind === "agents") && !(alreadyManaged));
   for (const f of sourceFiles) if (f.encodingProblem) blockers.push({ code: "unsupported-encoding", message: `${f.path} is ${f.encodingProblem}; convert it to UTF-8 first. Nothing is read or copied from it, so no safeguards can be silently lost.` });
-  const sources = sourceFiles.filter((f) => !f.encodingProblem).map((f) => { const r = readSource(join(root, f.path)); return { path: f.path, text: r.text, buffer: r.buffer, sha: f.sha, eol: detectEol(r.text) }; });
+  for (const f of sourceFiles) if (f.bytes > 1_000_000) blockers.push({ code: "source-too-large", message: `${f.path} is ${f.bytes} bytes (limit 1,000,000); split it by hand first so nothing is processed partially.` });
+  const sources = sourceFiles.filter((f) => !f.encodingProblem && f.bytes <= 1_000_000).map((f) => { const r = readSource(join(root, f.path)); return { path: f.path, text: r.text, buffer: r.buffer, sha: f.sha, eol: detectEol(r.text) }; });
   for (const s of sources) {
     const hits = findSecretLike(s.text);
     if (hits.length) blockers.push({ code: "secret-like-content", message: `${s.path} lines ${hits.slice(0, 5).join(", ")} look like credentials. Nothing is copied; remove or relocate them first. (Values are not shown.)` });

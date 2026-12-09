@@ -27,10 +27,18 @@ export function verifyMigration({ root, profile, migDir, plan, verifyCommand = n
 
   // 2. Nothing outside the plan changed: code, assets and other documents are byte-identical.
   const before = readJson(join(migDir, "tree-before.json"), {});
-  const after = treeDigest(root, { skipPrefixes: [".git/", `${profile.migrationDir}/`] });
+  const scan = {};
+  const after = treeDigest(root, { skipPrefixes: [".git/", `${profile.migrationDir}/`], report: scan });
   const changed = [];
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) if (before[k] !== after[k] && !touched.has(k)) changed.push(k);
   add("no-unplanned-changes", changed.length === 0, changed.length ? `unplanned: ${changed.slice(0, 10).join(", ")}` : `${Object.keys(before).length} pre-existing files checked; only planned paths differ`);
+
+  // Scan completeness: say plainly what the digest could not see.
+  const blind = [];
+  if (scan.truncated) blind.push("scan hit its file or depth limit");
+  if (scan.links?.length) blind.push(`${scan.links.length} symlink/junction(s) not followed (e.g. ${scan.links.slice(0, 3).join(", ")})`);
+  checks.push({ name: "scan-complete", status: blind.length ? "WARN" : "PASS", detail: blind.length ? `${blind.join("; ")}; changes there would not be detected` : `${Object.keys(after).length} files scanned, no links, no limit reached` });
+  if (scan.ignoredDirs?.length) warnings.push(`not scanned (conventional build/cache directories): ${[...new Set(scan.ignoredDirs.map((d) => d.split("/").pop()))].slice(0, 8).join(", ")}`);
 
   // 3. No data loss, judged against the checkpoint and the files on disk, not against the plan.
   //    Every original source must be preserved byte-for-byte (compared with the pre-migration tree), and every
@@ -49,7 +57,7 @@ export function verifyMigration({ root, profile, migDir, plan, verifyCommand = n
     const lf = join(root, legacyPath);
     if (!exists(lf)) { lost.push(`legacy copy missing for ${src.path}`); continue; }
     const legacySha = sha256File(lf);
-    if (before[src.path] !== undefined && legacySha !== before[src.path]) lost.push(`legacy copy of ${src.path} is not byte-identical to the pre-migration file`);
+    if (before[src.path] !== undefined && legacySha !== String(before[src.path]).slice(0, 64)) lost.push(`legacy copy of ${src.path} is not byte-identical to the pre-migration file`);
     if (legacySha !== src.sha) lost.push(`legacy copy of ${src.path} does not match the source that was planned`);
     for (const line of readFileSync(lf, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/)) {
       const n = normalizeLine(line);

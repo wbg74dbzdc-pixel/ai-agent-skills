@@ -1,5 +1,5 @@
 // Read-only discovery and inventory. Never writes. Distinguishes live configuration from backups and worktrees.
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { DEFAULT_IGNORE, exists, git, isDir, isFile, normalizeLine, readJson, readSource, readText, sha256, sha256File, toPosix, walk } from "./util.mjs";
 
@@ -227,10 +227,15 @@ export function discoverRoots(searchRoots, { maxDepth = 3 } = {}) {
   return found;
 }
 
-export function treeDigest(root, { skipPrefixes = [".git/"] } = {}) {
-  const files = walk(root, { ignore: new Set([...DEFAULT_IGNORE].filter((n) => n !== "build" && n !== "dist" && n !== "bin")), skip: (r) => skipPrefixes.some((p) => r === p.replace(/\/$/, "") || r.startsWith(p)) });
+export function treeDigest(root, { skipPrefixes = [".git/"], report = null } = {}) {
+  const files = walk(root, { ignore: new Set([...DEFAULT_IGNORE].filter((n) => n !== "build" && n !== "dist" && n !== "bin")), skip: (r) => skipPrefixes.some((p) => r === p.replace(/\/$/, "") || r.startsWith(p)), report });
   const map = {};
-  for (const rel of files) map[rel] = sha256File(join(root, rel));
+  for (const rel of files) {
+    const full = join(root, rel);
+    let mode = "";
+    if (process.platform !== "win32") { try { mode = (statSync(full).mode & 0o111) ? "x" : ""; } catch { /* ignore */ } }
+    map[rel] = sha256File(full) + mode;
+  }
   return map;
 }
 

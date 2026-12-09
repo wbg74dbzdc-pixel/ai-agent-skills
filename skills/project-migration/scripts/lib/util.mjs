@@ -2,8 +2,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
-  closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
-  renameSync, rmSync, rmdirSync, statSync, writeFileSync,
+  chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
+  realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -54,12 +54,31 @@ export function readSource(path) {
   return { buffer, text, problem, sha: sha256(buffer) };
 }
 
-// Confine a repo-supplied relative path to the project root. Throws on anything that could escape.
+// Confine a repo-supplied relative path to the project root. Throws on anything that could escape, including
+// Windows-only tricks (drive letters, UNC, device names, alternate data streams, trailing dots/spaces) and links:
+// the deepest existing ancestor is resolved through symlinks and junctions and must still be inside the real root.
+const WIN_DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?$/i;
 export function safeJoin(root, rel) {
-  if (typeof rel !== "string" || !rel || rel.includes("\0") || isAbsolute(rel) || /^[a-zA-Z]:/.test(rel) || rel.startsWith("\\") || rel.split(/[\\/]+/).includes("..")) throw new PmError("UNSAFE_PATH", `refusing unsafe path: ${JSON.stringify(String(rel)).slice(0, 120)}`);
+  const bad = (why) => new PmError("UNSAFE_PATH", `refusing unsafe path (${why}): ${JSON.stringify(String(rel)).slice(0, 120)}`);
+  if (typeof rel !== "string" || !rel) throw bad("empty");
+  if (rel.includes("\0") || /[\u0001-\u001f]/.test(rel)) throw bad("control character");
+  if (isAbsolute(rel) || /^[a-zA-Z]:/.test(rel) || rel.startsWith("\\") || rel.startsWith("/")) throw bad("absolute");
+  for (const seg of rel.split(/[\\/]+/)) {
+    if (seg === "..") throw bad("parent segment");
+    if (seg.includes(":")) throw bad("colon or alternate data stream");
+    if (WIN_DEVICE.test(seg)) throw bad("reserved device name");
+    if (/[. ]$/.test(seg) && seg !== ".") throw bad("trailing dot or space");
+    if (/~\d(\.|$)/.test(seg)) throw bad("8.3 short name");
+  }
   const full = resolve(root, rel);
   const back = relative(resolve(root), full);
-  if (!back || back.startsWith("..") || isAbsolute(back)) throw new PmError("UNSAFE_PATH", `path escapes the project: ${JSON.stringify(rel).slice(0, 120)}`);
+  if (!back || back.startsWith("..") || isAbsolute(back)) throw bad("escapes project");
+  let probe = full;
+  while (!existsSync(probe) && probe !== dirname(probe)) probe = dirname(probe);
+  let realRoot; let realProbe;
+  try { realRoot = realpathSync(resolve(root)); realProbe = realpathSync(probe); } catch { throw bad("cannot resolve"); }
+  const inside = relative(realRoot, realProbe);
+  if (inside.startsWith("..") || isAbsolute(inside)) throw bad("resolves outside the project through a link or junction");
   return full;
 }
 export const MIG_ID = /^m-[a-z0-9]+-[a-f0-9]{6}$/;
@@ -78,7 +97,10 @@ export function atomicWrite(path, content) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {
+    let mode = null;
+    try { mode = statSync(path).mode & 0o777; } catch { /* new file */ }
     writeFileSync(tmp, content);
+    if (mode !== null && process.platform !== "win32") chmodSync(tmp, mode);
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });
@@ -105,10 +127,11 @@ export function readJsonLines(path) {
 export const DEFAULT_IGNORE = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".godot", ".import", "Library", "obj", "bin", "target", ".gradle", ".idea", ".vs"]);
 
 // Deterministic recursive file listing. Returns posix-relative paths. Never follows symlinks.
-export function walk(root, { ignore = DEFAULT_IGNORE, maxDepth = 12, skip = () => false, maxFiles = 50000 } = {}) {
+// `report`, when given, is filled with what the scan could not cover: truncated, ignoredDirs, links.
+export function walk(root, { ignore = DEFAULT_IGNORE, maxDepth = 40, skip = () => false, maxFiles = 200000, report = null } = {}) {
   const out = [];
   const visit = (dir, depth) => {
-    if (depth > maxDepth || out.length >= maxFiles) return;
+    if (depth > maxDepth || out.length >= maxFiles) { if (report) report.truncated = true; return; }
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -116,8 +139,8 @@ export function walk(root, { ignore = DEFAULT_IGNORE, maxDepth = 12, skip = () =
       const full = join(dir, e.name);
       const rel = toPosix(relative(root, full));
       if (skip(rel, e)) continue;
-      if (e.isSymbolicLink()) continue;
-      if (e.isDirectory()) { if (!ignore.has(e.name)) visit(full, depth + 1); }
+      if (e.isSymbolicLink()) { if (report) (report.links ??= []).push(rel); continue; }
+      if (e.isDirectory()) { if (!ignore.has(e.name)) visit(full, depth + 1); else if (report) (report.ignoredDirs ??= []).push(rel); }
       else if (e.isFile()) out.push(rel);
     }
   };

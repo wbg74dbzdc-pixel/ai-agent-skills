@@ -69,7 +69,7 @@ export function safeguardLinesOf(text, profile) {
 
 export function termsOf(text, limit = 48) {
   const freq = new Map();
-  for (const w of text.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) ?? []) if (!STOP.has(w)) freq.set(w, (freq.get(w) ?? 0) + 1);
+  for (const w of text.toLowerCase().match(/[\p{L}][\p{L}\p{N}_-]{2,}/gu) ?? []) if (!STOP.has(w)) freq.set(w, (freq.get(w) ?? 0) + 1);
   return [...freq].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, limit).map(([w]) => w);
 }
 
@@ -134,7 +134,7 @@ export function buildIndex({ knowledge, extraEntries, profileId }) {
 export function search(root, indexFile, query, { limit = 5 } = {}) {
   const index = readJson(join(root, indexFile));
   if (!index) return { ok: false, error: `index not found: ${indexFile}`, results: [] };
-  const qTerms = (query.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) ?? []).filter((w) => !STOP.has(w));
+  const qTerms = (query.toLowerCase().match(/[\p{L}][\p{L}\p{N}_-]{2,}/gu) ?? []).filter((w) => !STOP.has(w));
   const results = [];
   for (const e of index.entries) {
     let score = 0;

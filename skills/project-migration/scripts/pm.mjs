@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { PmError, atomicWrite, claudeDir as cfgDir, isDir, nowIso, parseArgs, readJson, readText, safeJoin, writeJson } from "./lib/util.mjs";
 import { discoverRoots, inspectProject } from "./lib/inventory.mjs";
 import { buildPlan, publicPlan } from "./lib/plan.mjs";
-import { acceptDrift, renderReportMd, resumeMigration, rollbackMigration, runMigration } from "./lib/migrate.mjs";
+import { acceptDrift, planHash, renderReportMd, resumeMigration, rollbackMigration, runMigration } from "./lib/migrate.mjs";
 import * as standards from "./lib/standards.mjs";
 import * as authz from "./lib/authz.mjs";
 import * as hub from "./lib/hub.mjs";
@@ -19,7 +19,7 @@ import { benchmark, separationReport } from "./lib/analysis.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, "..");
 const profile = readJson(join(SKILL, "profiles", "file-first-v1.json"));
-const BOOL = ["apply", "json", "update-pins", "dry-run", "copy-to-hub", "verbose"];
+const BOOL = ["allow-partial-scan", "apply", "json", "update-pins", "dry-run", "copy-to-hub", "verbose"];
 
 const USAGE = `project-migration <command> [path] [options]
   discover [--roots a,b] [--hub-repo dir]     list projects, roles, pins, instructions (read-only)
@@ -60,6 +60,7 @@ function describePlan(plan) {
   for (const w of p.warnings) L.push(`warn  [${w.code}] ${w.message}`);
   for (const n of p.notes) L.push(`note  ${n}`);
   for (const s of p.steps) L.push(`step  ${s.name}: ${s.files.length} file(s)`);
+  if (plan._steps && p.canApply && !p.noop) L.push(`Plan hash: ${planHash(plan)} (bind an authorization to exactly this plan with --plan-hash)`);
   L.push(p.canApply ? (p.noop ? "Result: nothing to do." : "Result: can apply (re-run with --apply and a recorded authorization).") : "Result: refused.");
   return L.join("\n");
 }
@@ -121,12 +122,12 @@ async function main() {
     case "plan": { const p = planFor(path); say(publicPlan(p), describePlan(p)); return p.canApply ? 0 : 2; }
     case "migrate": {
       const p = planFor(path);
-      if (flags.apply && p.canApply && !p.noop && !authz.isAuthorized(CD, path, "layout")) {
-        p.blockers.push({ code: "no-layout-authorization", message: "no recorded owner authorization for this project; run `authorize --scope layout --target <path> --by \"<owner instruction>\"`" });
+      if (flags.apply && p.canApply && !p.noop && !authz.isAuthorized(CD, path, "layout", { planHash: planHash(p) })) {
+        p.blockers.push({ code: "no-layout-authorization", message: "no valid owner authorization for this project and plan (missing, expired, revoked, bound to a different plan, or the ledger failed its integrity check); review the plan, then run `authorize --scope layout --target <path> --plan-hash <hash from plan output> --by \"<owner instruction>\"`" });
         p.canApply = false;
       }
       if (!p.canApply) { say(publicPlan(p), describePlan(p)); publish(path, p, { status: "blocked" }); return 2; }
-      const r = runMigration({ root: path, profile, plan: p, claudeDir: CD, apply: Boolean(flags.apply), verifyCommand: flags["verify-cmd"] ?? null, replan: () => planFor(path) });
+      const r = runMigration({ root: path, profile, plan: p, claudeDir: CD, apply: Boolean(flags.apply), verifyCommand: flags["verify-cmd"] ?? null, replan: () => planFor(path), allowPartialScan: Boolean(flags["allow-partial-scan"]) });
       const pub = r.status === "dry-run" || r.status === "up-to-date" ? null : publish(path, p, r);
       if (r.status === "dry-run" || r.status === "up-to-date") { say({ status: r.status, plan: publicPlan(p) }, `${describePlan(p)}\n(nothing was written)`); return 0; }
       say({ status: r.status, id: r.id, changed: r.changed, report: r.report, hub: pub }, `${r.status.toUpperCase()}: ${r.changed} file(s) written · migration ${r.id}\n${renderReportMd(r.report)}`);
@@ -150,8 +151,8 @@ async function main() {
       return r.ok ? 0 : 1;
     }
     case "sync": return syncCmd(rest[0]);
-    case "authorize": { const e = authz.grant(CD, { target: flags.target, scope: flags.scope, by: flags.by, note: flags.note }); say(e, `recorded ${e.scope} for ${e.target} (${e.id})`); return 0; }
-    case "authorizations": { const l = authz.load(CD); say(l, l.entries.map((e) => `${e.id} ${e.scope} ${e.target} by:${e.by}${e.revoked ? " REVOKED" : ""}`).join("\n") || "none"); return 0; }
+    case "authorize": { const e = authz.grant(CD, { target: flags.target, scope: flags.scope, by: flags.by, note: flags.note, planHash: flags["plan-hash"] ?? null, ttlDays: flags["ttl-days"] ? Number(flags["ttl-days"]) : undefined }); say(e, `recorded ${e.scope} for ${e.target} (${e.id})`); return 0; }
+    case "authorizations": { if (flags.verify) { const v = authz.verifyChain(CD); say(v, v.ok ? "ledger integrity: OK" : `ledger integrity: FAILED\n${v.problems.join("\n")}`); return v.ok ? 0 : 2; } const l = authz.load(CD); say(l, l.entries.map((e) => `${e.id} ${e.scope} ${e.target} by:${e.by}${e.revokes ? ` revokes:${e.revokes}` : ""}${e.expiresAt ? ` expires:${e.expiresAt.slice(0, 10)}` : ""}${e.planHash ? " plan-bound" : ""}`).join("\n") || "none"); return 0; }
     case "revoke": say(authz.revoke(CD, rest[0])); return 0;
     case "install": { const r = installer.applyInstall(CD, { apply: Boolean(flags.apply) }); say(r, `${r.applied ? "installed" : "dry-run (nothing written)"}: ${r.operations.length} file operation(s); settings.json untouched${r.installId ? `; rollback id ${r.installId}` : ""}\n${r.operations.map((o) => `  ${o.op} ${o.path}`).join("\n")}`); return 0; }
     case "uninstall": { const r = installer.uninstall(CD, { id: flags.id }); say(r, `rolled back ${r.rolledBack}\n${r.actions.map((a) => `  ${a.action}: ${a.path}`).join("\n")}`); return 0; }
