@@ -112,6 +112,23 @@ function sameAsHeadIgnoringEol(root, rel, full) {
   return norm(head.out) === norm(readFileSync(full));
 }
 
+// Candidate 2 marker grammar: balanced, non-nested blocks `<!-- pm:safeguard id=OBL-XXX-000 -->` ... `<!-- /pm:safeguard -->`, outside code fences.
+// Anything else that mentions pm:safeguard is malformed, and a malformed marker makes retention scope ambiguous, so the plan is refused.
+export function markerProblems(text) {
+  const problems = []; let open = null; let fence = false;
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (/^\s*(```|~~~)/.test(line)) { fence = !fence; return; }
+    if (fence || !/pm:safeguard/.test(line)) return;
+    const o = /^\s*<!--\s*pm:safeguard\s+id=(OBL-[A-Z0-9]{2,8}-\d{3})\s*-->\s*$/.exec(line);
+    const c = /^\s*<!--\s*\/pm:safeguard\s*-->\s*$/.exec(line);
+    if (o) { if (open) problems.push(`line ${i + 1}: nested marker (block opened on line ${open})`); else open = i + 1; }
+    else if (c) { if (!open) problems.push(`line ${i + 1}: closing marker without an opening marker`); open = null; }
+    else problems.push(`line ${i + 1}: malformed pm:safeguard marker (needs id=OBL-XXX-000 on its own line)`);
+  });
+  if (open) problems.push(`line ${open}: marker block is never closed`);
+  return problems;
+}
+
 export function buildPlan({ root, claudeDir, map: rawMap }) {
   const map = validateMap(rawMap);
   const blockers = []; const warnings = [];
@@ -128,6 +145,7 @@ export function buildPlan({ root, claudeDir, map: rawMap }) {
     if (instr.encodingProblem) block("unsupported-encoding", `${instr.path} is ${instr.encodingProblem}; convert it to UTF-8 first`);
     if (inv.git.isRepo && (inv.git.dirty ?? []).some((d) => d.path === instr.path) && !sameAsHeadIgnoringEol(root, instr.path, srcFull)) block("source-has-uncommitted-changes", `${instr.path} has uncommitted changes; commit or stash them first so the move is isolated and rollback is clean`);
     if (!instr.encodingProblem && !blockers.some((b) => b.code === "source-is-link")) buf = readFileSync(srcFull);
+    if (buf) { const mp = markerProblems(buf.toString("utf8")); if (mp.length) block("malformed-marker", `${instr.path}: ${mp.slice(0, 3).join("; ")}`); }
   }
   const eol = buf && buf.includes(Buffer.from("\r\n")) ? "\r\n" : "\n";
   let resolved = [];

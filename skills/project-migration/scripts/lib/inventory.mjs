@@ -74,15 +74,19 @@ const PIN_PATTERNS = [
   { kind: "constitution-version", re: /constitution(?:\s+version)?\s+[`*]*v?(\d+\.\d+\.\d+)[`*]*/i },
   { kind: "standards-revision", re: /standards?\s+(?:revision|version)\s*[:=]?\s*[`*]*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)[`*]*/i },
   { kind: "adopts-version", re: /adopts[^\n]{0,120}?version\s+[`*]*v?(\d+\.\d+\.\d+)[`*]*/i },
-  { kind: "pin-comment", re: /pm:pin\s+version=(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s+commit=([0-9a-f]{7,40}))?/i },
+  { kind: "pin-comment", re: /pm:pin\s+version=(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s+commit=(\S+?))?(?=\s|-->|$)/i },
   { kind: "upstream-commit", re: /upstream commit[:\s`*]+([0-9a-f]{40})/i, commitOnly: true },
 ];
 function findPins(root, instr) {
   const pins = [];
   for (const f of instr.filter((x) => x.active)) {
     const lines = readText(join(root, f.path)).split(/\r?\n/);
+    let fence = false;
     lines.forEach((line, i) => {
+      const isFence = /^\s*(```|~~~)/.test(line);
+      if (isFence) fence = !fence;
       for (const p of PIN_PATTERNS) {
+        if ((fence || isFence) && p.kind === "pin-comment") continue; // a pin shown inside a code fence is an example, not an active pin
         const m = p.re.exec(line);
         if (m) pins.push({ file: f.path, line: i + 1, kind: p.kind, version: p.commitOnly ? null : m[1], commit: p.commitOnly ? m[1] : m[2] ?? null });
       }

@@ -211,3 +211,15 @@ test("read-only commands leave the project byte-identical", () => {
   for (const c of [["inventory", p.root], ["triage", p.root], ["discover", p.root], ["move-plan", p.root, "--map", p.mapFile, "--claude-dir", p.home], ["move-apply", p.root, "--map", p.mapFile, "--claude-dir", p.home], ["status", p.root, "--claude-dir", p.home]]) pm(c);
   assert.deepEqual(full(p.root), before);
 });
+
+test("Candidate 2 safeguard markers: balanced blocks outside the move stay byte-exact; malformed, nested or unclosed markers refuse the plan", () => {
+  const block = "<!-- pm:safeguard id=OBL-CONSQ-006 -->\nNever delete saves.\n<!-- /pm:safeguard -->\n";
+  const ok = project({ doc: DOC().replace("## Rules\n", `## Rules\n${block}`) }); ok.setMap(MAP([MOVE("## Status log", "docs/s.md")]));
+  const pl = plan(ok); assert.equal(pl.code, 0, pl.out + pl.err);
+  const retained = readFileSync(join(pl.json.preview, "retained", "CLAUDE.md"), "utf8"); assert.ok(retained.includes(block), "the marker block is retained byte-exact");
+  const bad = (rules) => { const p = project({ doc: DOC().replace("## Rules\n", `## Rules\n${rules}`) }); p.setMap(MAP([MOVE("## Status log", "docs/s.md")])); const r = plan(p); return r.code !== 0 && /malformed-marker/.test(r.out + r.err); };
+  assert.ok(bad("<!-- pm:safeguard id=OBL-CONSQ-006 -->\nnever closed\n"), "unclosed");
+  assert.ok(bad("<!-- pm:safeguard id=nope -->\nx\n<!-- /pm:safeguard -->\n"), "bad id");
+  assert.ok(bad("<!-- pm:safeguard id=OBL-A1-001 -->\n<!-- pm:safeguard id=OBL-A1-002 -->\nx\n<!-- /pm:safeguard -->\n<!-- /pm:safeguard -->\n"), "nested");
+  assert.ok(bad("<!-- /pm:safeguard -->\n"), "close without open");
+});

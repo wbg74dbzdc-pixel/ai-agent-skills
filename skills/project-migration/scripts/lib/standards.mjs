@@ -78,6 +78,17 @@ export function validateRevision({ dir, commit, ledger, requireVersion }) {
     const idx = manifest.procedure_index ?? `${published}/procedures/INDEX.md`;
     add("procedure-index-present", files.includes(idx), idx);
   }
+  if (schema >= 2) {
+    // A malformed schema 2 manifest never falls back to the legacy reading: every declared field is required.
+    const missing = ["status", "procedure_index", "obligations_file", "min_upgradable_from"].filter((k) => typeof manifest[k] !== "string" || !manifest[k].trim());
+    if (!Array.isArray(manifest.breaking_changes)) missing.push("breaking_changes (array)");
+    if (!manifest.renamed_files || typeof manifest.renamed_files !== "object" || Array.isArray(manifest.renamed_files)) missing.push("renamed_files (object)");
+    if (!Array.isArray(manifest.removed_obligations)) missing.push("removed_obligations (array)");
+    add("schema2-fields", missing.length === 0, missing.length ? `schema 2 requires: ${missing.join(", ")}` : "all schema 2 fields present");
+    const decisions = (manifest.breaking_changes ?? []).filter((b) => b?.requires_owner_decision);
+    if (decisions.length) add("breaking-changes-need-owner-decision", true, `${decisions.length} change(s) from ${[...new Set(decisions.map((b) => b.from_version))].join(", ")} need an explicit owner decision; no automatic upgrade`);
+  }
+  add("not-prerelease", !/^\d+\.\d+\.\d+-/.test(String(manifest.standards_version)), `standards_version=${manifest.standards_version}; a prerelease is never installable`);
   if (manifest.obligations_file) {
     const ob = (() => { try { return JSON.parse(readAtCommit(dir, commit, manifest.obligations_file) ?? ""); } catch { return null; } })();
     const problems = ob ? validateObligations(ob, files) : ["obligations file missing or not valid JSON"];
@@ -96,12 +107,13 @@ const OBL_ID = /^OBL-[A-Z0-9]{2,8}-\d{3}$/;
 export function validateObligations(ob, files = null) {
   const problems = []; const seen = new Set();
   if (!Array.isArray(ob?.obligations) || !ob.obligations.length) return ["obligations array missing or empty"];
+  if (ob.schema !== 1) problems.push("register schema must be 1");
   for (const o of ob.obligations) {
     if (!OBL_ID.test(o?.id ?? "")) { problems.push(`bad id ${JSON.stringify(o?.id)}`); continue; }
     if (seen.has(o.id)) problems.push(`duplicate id ${o.id}`); seen.add(o.id);
-    for (const k of ["trigger", "actor", "action"]) if (!String(o[k] ?? "").trim()) problems.push(`${o.id}: ${k} missing`);
+    for (const k of ["label", "status", "trigger", "actor", "action", "exceptions"]) if (!String(o[k] ?? "").trim()) problems.push(`${o.id}: ${k} missing`);
     if (!Array.isArray(o.destination) || !o.destination.length) problems.push(`${o.id}: destination missing`);
-    else for (const d of o.destination) if (/(^|\/)\.\.(\/|$)|^\/|^[A-Za-z]:/.test(d)) problems.push(`${o.id}: unsafe destination ${d}`);
+    else for (const d of o.destination) { if (typeof d !== "string" || /(^|\/)\.\.(\/|$)|^\/|^[A-Za-z]:|\\/.test(d)) problems.push(`${o.id}: unsafe destination ${d}`); else if (files && !files.includes(d)) problems.push(`${o.id}: destination ${d} is not in the published tree`); }
   }
   return problems;
 }
@@ -109,6 +121,8 @@ export function validateObligations(ob, files = null) {
 // Resolve a project's pin to an installed, verified snapshot. Never falls back to "latest" and never touches the network.
 export function resolvePin({ claudeDir, pin }) {
   if (!pin?.version) return { status: "unpinned", detail: "no standards pin found; affected adoption is blocked, unrelated safe work is not" };
+  if (pin.commit != null && !/^[0-9a-f]{40}$/.test(pin.commit)) return { status: "unparseable", version: pin.version, commit: pin.commit, detail: "the pin's commit must be exactly 40 lowercase hexadecimal characters; short or uppercase forms are not trusted" };
+  if (/^\d+\.\d+\.\d+-/.test(pin.version)) return { status: "unapproved", version: pin.version, commit: pin.commit ?? null, detail: "prerelease revisions are never adopted" };
   const base = govDir(claudeDir);
   const exact = /^[0-9a-f]{40}$/.test(pin.commit ?? "");
   const all = existsSync(base) ? readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(base, d.name, "REVISION.json"))).map((d) => d.name) : [];
@@ -122,8 +136,9 @@ export function resolvePin({ claudeDir, pin }) {
   const rev = readJson(join(root, "REVISION.json"));
   if (exact && rev?.commit && rev.commit !== pin.commit) return { status: "corrupt", ...detailBase, root, detail: "snapshot commit differs from the pinned commit" };
   // A snapshot on disk is not authority: the version must still be on the owner's approval ledger (review #3 D8).
-  const entry = (loadLedger(claudeDir).approved ?? []).find((a) => a.version === pin.version);
-  if (!entry) return { status: "unapproved", ...detailBase, root, detail: `snapshot ${pin.version} is installed but not in the approval ledger; it will not be used` };
+  const entries = (loadLedger(claudeDir).approved ?? []).filter((a) => a.version === pin.version);
+  const entry = entries.find((a) => a.commit && rev?.commit && a.commit === rev.commit);
+  if (!entry) return { status: "unapproved", ...detailBase, root, detail: entries.length ? `the ledger approves ${pin.version} at a different commit than the installed snapshot (${(rev?.commit ?? "unknown").slice(0, 10)}); it will not be used` : `snapshot ${pin.version} is installed but not in the approval ledger; it will not be used` };
   const idx = join(root, "procedures", "INDEX.md");
   return { status: "resolved", ...detailBase, root, snapshotCommit: rev?.commit ?? null, schemaVersion: rev?.schema_version ?? 1, procedureIndex: existsSync(idx) ? idx : null, note: exact ? "exact commit match" : "version-only pin: not commit-exact" };
 }
