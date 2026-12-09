@@ -1,8 +1,7 @@
-// Read-only analysis helpers: separation recommendation for mixed projects and context-efficiency benchmark.
+// Read-only analysis helpers: separation recommendation for mixed projects.
 import { join } from "node:path";
 import { detectMixed } from "./inventory.mjs";
 import { git, readJson, readText, walk } from "./util.mjs";
-import { search } from "./knowledge.mjs";
 import { statSync } from "node:fs";
 
 export function separationReport(root) {
@@ -33,27 +32,5 @@ export function separationReport(root) {
   return { mixed, rows, markdown: `${lines.join("\n")}\n` };
 }
 
-const tokens = (bytes) => Math.round(bytes / 4); // rough estimate (about 4 bytes per token); real counts need the model tokenizer or /context
-
-export function benchmark(root, profile, { queries = [] } = {}) {
-  const readSize = (rel) => { try { return Buffer.byteLength(readText(join(root, rel))); } catch { return 0; } };
-  const legacy = walk(join(root, profile.legacyDir), { maxDepth: 2 });
-  const legacySize = (prefix) => legacy.filter((f) => f.startsWith(prefix)).reduce((n, f) => n + readSize(`${profile.legacyDir}/${f}`), 0);
-  const legacyBytes = legacy.reduce((n, f) => n + readSize(`${profile.legacyDir}/${f}`), 0);
-  // What a session auto-loads: CLAUDE.md (plus AGENTS.md when imported); AGENTS.md alone when there is no CLAUDE.md.
-  const loaded = (read) => { const c = read("CLAUDE.md"); const a = read("AGENTS.md"); return c ? c + (/@AGENTS\.md/.test(safe(root, "CLAUDE.md")) ? a : 0) : a; };
-  const alwaysAfter = loaded(readSize);
-  const alwaysBefore = legacySize("CLAUDE.md.") || legacySize("AGENTS.md.");
-  const results = queries.map((q) => {
-    const r = search(root, profile.indexFile, q, { limit: 3 });
-    const retrieved = r.results.reduce((n, x) => n + x.bytes, 0);
-    return { query: q, hits: r.results.length, bytesRetrieved: retrieved, bytesFullRead: legacyBytes, reductionVsFullRead: legacyBytes ? Math.round((1 - retrieved / legacyBytes) * 1000) / 10 : null };
-  });
-  return {
-    method: "bytes of instruction/knowledge text a session would load; token figures are bytes/4 estimates, not model-tokenizer counts",
-    alwaysLoaded: { beforeBytes: alwaysBefore, afterBytes: alwaysAfter, beforeTokensEst: tokens(alwaysBefore), afterTokensEst: tokens(alwaysAfter) },
-    queries: results,
-  };
-}
 const safe = (root, rel) => { try { return readText(join(root, rel)); } catch { return ""; } };
 export { readJson };

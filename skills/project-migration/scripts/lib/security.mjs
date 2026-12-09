@@ -1,12 +1,13 @@
-// Read-only check: do the user's permission rules deny agent edits to the files that carry authority?
-// This is a report, not a guarantee: a shell command can still write a file unless the shell itself is restricted.
+// Read-only advisory check: do the user's permission rules deny agent edits to the files that matter?
+// This reports configuration; it does not enforce anything. A shell command can still write a file unless the shell
+// itself is restricted (separate OS account or sandbox). See docs/project-migration/security.md.
 import { join } from "node:path";
 import { readJson } from "./util.mjs";
 
 const TARGETS = [
-  ["authorization ledger", "state/authorizations"],
   ["approved-standards ledger", "governance/approved-standards"],
-  ["trusted authority roots", "state/trusted-roots"],
+  ["move records and backups", "state/moves"],
+  ["move evidence", "state/move-evidence"],
   ["settings.json", "settings.json"],
 ];
 
@@ -17,7 +18,7 @@ export function securityCheck(claudeDir) {
     const hit = denies.filter((d) => /^(Edit|Write|MultiEdit)\(/.test(d) && d.replace(/\\/g, "/").includes(frag));
     return { name, ok: hit.length > 0, detail: hit.length ? `denied by ${hit.join(", ")}` : `no Edit/Write deny rule mentions ${frag}` };
   });
-  const bash = denies.some((d) => /^Bash\(.*(authorizations|approved-standards|trusted-roots)/.test(d));
-  findings.push({ name: "shell access to the same files", ok: bash, detail: bash ? "a Bash deny rule mentions them" : "no Bash deny rule: a shell command can still write them (only the interactive-terminal gate on authorize stops grants; strong isolation needs a separate OS account or sandbox)" });
+  const bash = denies.some((d) => /^Bash\(/.test(d));
+  findings.push({ name: "shell access", ok: bash, detail: bash ? "a Bash deny rule exists (review that it covers these paths)" : "no Bash deny rule: a shell command can still write these files; only a restricted shell, sandbox or separate OS account prevents that" });
   return { claudeDir, ok: findings.every((f) => f.ok), findings };
 }

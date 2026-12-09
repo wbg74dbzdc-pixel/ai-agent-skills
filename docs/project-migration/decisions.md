@@ -20,5 +20,13 @@ Stable IDs; original wording preserved; status: open / proposed / approved / del
 | Q-PM-03 | Approve global installation on the owner's Windows machine after the owner has read the dry-run output? | Yes after the dry run | The skill available in every session | open |
 | Q-PM-04 | AGENTS.md pattern: rewrite AGENTS.md to the minimal block and make CLAUDE.md import it, or leave AGENTS.md untouched and only migrate CLAUDE.md? | Rewrite (one copy for every agent; originals preserved) | Final duplicate-instruction behavior | open |
 | Q-PM-05 | Confirm the seed ledger entry for v4.0.0 (commit 298a406f) as your approval, and that only you add ledger entries | Confirm | Installing the approved snapshot | open |
-| Q-PM-06 | Keep the conservative (keep-whole-unit, lexicon-driven) safeguard heuristic until v4.1 defines a marker? | Yes | Nothing blocks; avoids silent loss | open |
+| Q-PM-06 (superseded by hybrid plan: no lexicon heuristic) | Keep the conservative (keep-whole-unit, lexicon-driven) safeguard heuristic until v4.1 defines a marker? | Yes | Nothing blocks; avoids silent loss | open |
 | Q-PM-07 | Save the proposed update to the ai-agent-standards-sync skill (prefer the approved local snapshot over reading `main`)? | Yes | Removes the stale/unapproved-revision risk in that skill | open |
+
+## Hybrid plan (2026-12-09)
+
+| ID | Decision | Status |
+| --- | --- | --- |
+| D-PM-15 | Hybrid: keep deterministic infrastructure; Claude owns what stays always-loaded; byte-exact move engine plus behavioural retrieval evidence | approved |
+| D-PM-16 | Triage; efficient projects are left alone; a project whose history log embeds standing rules needs separate curation first | approved |
+| D-PM-17 | No global install, merge or live migration until separately authorized | approved |

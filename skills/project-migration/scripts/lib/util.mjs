@@ -196,17 +196,11 @@ export function cmpSemver(a, b) {
 export function detectEol(text) { return text.includes("\r\n") ? "\r\n" : "\n"; }
 export const normalizeLine = (l) => l.replace(/\s+/g, " ").trim().toLowerCase();
 
-// The directory that holds the authorization ledger and approved-standards ledger is "authority". The default is the
-// user's own ~/.claude; any other root (--claude-dir, CLAUDE_CONFIG_DIR) must be registered by the owner in a terminal
-// (trust-root) before authority-bearing commands will use it, so an agent cannot simply point the tool at a ledger it wrote.
-export const defaultClaudeDir = () => join(homedir(), ".claude");
-const sameDir = (a, b) => { const n = (x) => { let r = resolve(x); try { if (existsSync(r)) r = realpathSync.native(r); } catch { /* keep */ } return process.platform === "win32" ? r.toLowerCase() : r; }; return n(a) === n(b); };
-export const trustedRootsPath = () => join(defaultClaudeDir(), "state", "trusted-roots.json");
-export function requireTrustedRoot(dir) {
-  if (sameDir(dir, defaultClaudeDir())) return dir;
-  const list = readJson(trustedRootsPath(), { roots: [] }).roots ?? [];
-  if (list.some((r) => sameDir(r, dir))) return dir;
-  throw new PmError("ALT_ROOT_UNTRUSTED", `${dir} is not the default Claude directory (${defaultClaudeDir()}) and has not been registered as a trusted authority root. The owner registers it once from a terminal: pm.mjs trust-root --dir "<dir>"`);
+// Trusted-session confirmation (NOT security enforcement): a state-changing command runs only when the caller passes the
+// exact hash of the plan the owner was shown. This binds the owner's go-ahead to these exact bytes and stops stale or
+// accidental application; it cannot stop a process that already has unrestricted shell access (see docs/security.md).
+export function requireConfirm(given, expected, what) {
+  if (typeof given !== "string" || given !== expected) throw new PmError("UNAUTHORIZED", `${what} needs --confirm ${expected} (the hash of the plan the owner was shown)`);
 }
 export function claudeDir(flags = {}) {
   return flags["claude-dir"] || process.env.CLAUDE_CONFIG_DIR || join(process.env.USERPROFILE || process.env.HOME || ".", ".claude");

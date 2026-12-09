@@ -47,3 +47,7 @@ Reviewer is a model and correlated with the author (mitigated: loss is determini
 5. One bounded independent review of the smaller surface; stop unless a high-severity defect appears.
 6. Docs state plainly what is confirmation and what is enforcement.
 7. No global install or live migration without separate owner approval.
+
+## Implementation evidence (2026-12-09)
+
+On copies of three real projects (details kept private), plans were exact and verified. Retrieval evidence failed the gate on all three: the reviewers found standing rules that a pointer alone would not surface. One candidate (large dated log embedding behavioural rules) failed twice even after stubs; a second failed with one residual rule; a third became a net loss once its rules were kept visible, and the engine refused it. Conclusion: the gate works as intended and blocks unsafe moves; such files need semantic curation (extract standing rules, then move pure history) before any migration. No live migration was performed.

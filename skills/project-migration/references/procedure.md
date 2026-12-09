@@ -1,12 +1,14 @@
-# Migration procedure
+# Procedure details
 
-State machine per project (`.project/migration/state.json`): `checkpointing → applying → verifying → complete | verify-failed`, with `rolled-back` and interrupted (`applying` + `interrupted`) as recovery states.
+**Move map** (JSON): `{"version":1,"source":"CLAUDE.md","moves":[{"heading":"## Status log","occurrence":1,"to":"docs/status-log.md","pointer":"<one line: what it is>","when":"<one line: when to open it>","stubs":["<standing rule that must stay visible>"]}]}`. Headings match exactly, outside code fences; a section runs to the next heading of the same or higher level. Destinations must be new `.md` files that are not instruction files.
 
-1. **Checkpoint**: tree digest of every file outside `.git` and the migration folder (`tree-before.json`); byte copies of files that will be modified; in git projects a snapshot commit of the working tree including untracked files under `refs/pm/checkpoints/<id>` (built with a temporary index, so the user's staged state is untouched).
-2. **Apply** in four journaled steps: `preserve-originals` (verbatim copies in `.project/legacy/`), `write-knowledge` (one file per instruction section), `write-index`, `write-instructions` (minimal CLAUDE.md/AGENTS.md). Each operation is journaled before and after it happens.
-3. **Verify** (all must pass): outputs match plan; nothing outside the plan changed; every original line is present in migrated files; safeguards retained verbatim; pin unchanged (or authorized); index matches files and retrieval works; writes are project-relative; no secret-like content written; optional project command passes.
-4. **Idempotence**: a managed project whose files are unchanged plans zero operations. Hand edits to managed files block re-migration (`managed-drift`) until reconciled and `accept-drift` is run.
+**What the engine proves:** each moved slice equals the original bytes at the recorded range; retained and destination files equal the planned bytes; ordering has no overlap; retained plus destinations reassemble to the exact original; nothing else in the project changed; rollback restores exact bytes.
 
-Safeguard rule: any section whose heading matches the profile's safeguard pattern, and any line containing a prohibition or approval modal, is copied verbatim into the minimal instruction file. Bias is toward keeping too much, never too little.
+**What it does not prove:** that a moved rule will be noticed when it applies. That is behavioural and is checked with evidence:
 
-Refusals (plan blockers): not a primary project, mixed project, exclusion list, interrupted/failed prior migration, secret-like content, path collision, unapproved target, unauthorized or incompatible pin upgrade, partially managed instruction set.
+1. *Probe writer*: sees only the original moved text; writes at least two realistic owner tasks per moved section where the content applies, plus unrelated tasks.
+2. *Reader*: sees only `state/move-preview/<hash>/retained/...` and the file list; names the files it would open per task.
+3. *Reviewer*: sees original, retained and destination; lists standing instructions not reliably reachable.
+4. `move-evidence --file evidence.json` scores deterministically: every applicable probe must open the destination, a non-applicable probe must exist, the readers must have seen the exact retained bytes, and the reviewer's unreachable list must be empty.
+
+The evidence is simulated retrieval by independent model readers, not observation of production sessions.

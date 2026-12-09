@@ -3,9 +3,8 @@
 import { readdirSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { PmError, atomicWrite, cmpSemver, git, gitBuffer, isDir, nowIso, readJson, semver, sha256File, walk, writeJson } from "./util.mjs";
+import { PmError, atomicWrite, cmpSemver, requireConfirm, git, gitBuffer, isDir, nowIso, readJson, semver, sha256File, walk, writeJson } from "./util.mjs";
 import { withLock } from "./lock.mjs";
-import { isAuthorized } from "./authz.mjs";
 
 export const DEFAULT_SOURCE = "https://github.com/wbg74dbzdc-pixel/ai-agent-skills";
 export const govDir = (claudeDir) => join(claudeDir, "governance");
@@ -171,8 +170,8 @@ export function installRevision({ claudeDir, dir, commit, validation, dryRun = t
   });
 }
 
-export function rollbackRevision(claudeDir) {
-  if (!isAuthorized(claudeDir, "global", "global-install")) throw new PmError("UNAUTHORIZED", "changing the active standards revision needs the global-install authorization");
+export function rollbackRevision(claudeDir, { confirm = null } = {}) {
+  { const c = readJson(currentPath(claudeDir)); requireConfirm(confirm, c?.previous?.commit ?? "no-previous-revision", "rolling back the active standards revision"); }
   return withLock(join(govDir(claudeDir), ".lock"), "rollback standards pointer", () => {
     const cur = readJson(currentPath(claudeDir));
     if (!cur?.previous) throw new PmError("NO_PREVIOUS", "no previous standards revision recorded");
@@ -188,25 +187,3 @@ export function rollbackRevision(claudeDir) {
 }
 
 // Classify a project's recorded pin against the approved target. Layout migration never depends on this; pin changes do.
-export function classifyPin(pinVersion, target, ledger) {
-  const targetV = semver(target);
-  if (!pinVersion) return { status: "unpinned", detail: "no governance pin found in active instructions" };
-  const p = semver(pinVersion);
-  if (!p) return { status: "unparseable", detail: `pin "${pinVersion}" is not a semantic version` };
-  if (!targetV) return { status: "no-target", detail: "no valid target" };
-  const c = cmpSemver(p, targetV);
-  if (c === 0) return { status: "current", detail: `pinned to approved ${target}` };
-  if (c > 0) return { status: "ahead-of-target", detail: `pin ${pinVersion} is newer than target ${target}; downgrade refused` };
-  const entry = (ledger.approved ?? []).find((a) => a.version === target);
-  const min = semver(entry?.min_upgradable_from ?? "0.0.0");
-  if (min && cmpSemver(p, min) < 0) return { status: "outdated-incompatible", detail: `pin ${pinVersion} is older than the minimum upgradable version ${entry.min_upgradable_from}; needs a reviewed bridge migration` };
-  return { status: "outdated-compatible", detail: `pin ${pinVersion} can be upgraded to ${target} with owner authorization` };
-}
-
-export function changeSummary({ dir, fromCommit, toCommit, published = "governance/ai-agent-standards" }) {
-  if (!fromCommit) return { available: false, reason: "project pin has no commit; exact prior snapshot unknown" };
-  const d = git(dir, ["diff", "--name-status", fromCommit, toCommit, "--", published]);
-  if (!d.ok) return { available: false, reason: `cannot diff: ${d.err}` };
-  const rows = d.out.split("\n").filter(Boolean).map((l) => { const [status, ...p] = l.split("\t"); return { status, path: p.join("\t") }; });
-  return { available: true, from: fromCommit, to: toCommit, changed: rows };
-}

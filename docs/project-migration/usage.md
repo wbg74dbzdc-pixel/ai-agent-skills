@@ -1,19 +1,18 @@
 # Usage (compact)
 
-Universal invocation (any project, any session): `/project-migration <path>`; or say "Migrate this project to the approved standards". Claude runs the plan first and reports blockers.
+Invocation: `/project-migration <path>`, or ask Claude to trim a project's instruction file. Everything is a dry run unless `--apply` is given with `--confirm <planHash>`.
 
 ```
 pm=node "<claude dir>/skills/project-migration/scripts/pm.mjs"
-$pm discover --roots D:\Projects              # inventory: roles, pins, instructions, mixed, state
-$pm plan D:\Projects\app --target 4.0.0       # dry run; shows blockers, warnings, steps
-$pm authorize --scope layout --target D:\Projects\app --by "owner, 2026-12-10 chat"
-$pm migrate D:\Projects\app --apply --verify-cmd "npm test"
-$pm rollback D:\Projects\app                  # exact restore; resume if interrupted
-$pm kb search D:\Projects\app "save format"   # targeted retrieval
-$pm migrate-all --roots D:\Projects --jobs 3 --apply
-$pm sync check --source <repo> --ref <sha>    # validate a revision against the ledger
-$pm install            # dry run; add --apply after authorizing global-install
+$pm discover --roots D:\Projects                 # read-only inventory
+$pm triage D:\Projects\app                       # section outline; leave-alone or candidate
+$pm move-plan D:\Projects\app --map map.json     # exact byte ranges, retained size, plan hash, preview
+$pm move-evidence D:\Projects\app --map map.json --file evidence.json
+$pm move-apply D:\Projects\app --map map.json --apply --confirm <planHash>
+$pm move-verify D:\Projects\app                  # re-derives every pointer from disk
+$pm move-rollback D:\Projects\app                # exact restore, proven
+$pm sync check --source <repo> --ref <sha>       # validate a standards revision against the ledger
+$pm security-check                               # advisory report of isolation gaps
 ```
 
-Exit codes: 0 ok, 1 error, 2 refused, 3 verification failed, 75 locked.
-See `skills/project-migration/SKILL.md` for the agent procedure and `references/` for details.
+Exit codes: 0 ok, 1 error, 2 refused, 3 verification failed, 75 locked. Procedure: `skills/project-migration/SKILL.md`.

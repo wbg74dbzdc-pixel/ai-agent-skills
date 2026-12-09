@@ -4,9 +4,8 @@
 import { readFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PmError, atomicWrite, nowIso, randomId, readJson, readText, sha256, sha256File, walk, writeJson, rmEmptyDirs } from "./util.mjs";
+import { PmError, requireConfirm, atomicWrite, nowIso, randomId, readJson, readText, sha256, sha256File, walk, writeJson, rmEmptyDirs } from "./util.mjs";
 import { withLock } from "./lock.mjs";
-import { isAuthorized } from "./authz.mjs";
 
 const SKILL_SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BEGIN = "<!-- pm:begin -->";
@@ -14,7 +13,7 @@ const END = "<!-- pm:end -->";
 export const NAV_BLOCK = `${BEGIN}
 ## Organization standards (managed block; update with \`/project-migration install\`)
 - Approved standards snapshot: see \`~/.claude/governance/current.json\`; open that snapshot's \`constitution.md\` and \`claude-guide.md\` once per session. Never copy them into projects.
-- Project knowledge is file-first: use the project-migration skill's \`kb search\` / \`kb get\` on \`.project/knowledge/index.json\` instead of reading whole documents.
+- Project knowledge may be split out of the instruction file: where a project instruction file has a \`Moved to\` pointer, open the named file only when its \`Read it when\` condition applies.
 - Migrate or upgrade any project with \`/project-migration <path>\` (dry run unless \`--apply\`).
 ${END}
 `;
@@ -42,11 +41,12 @@ export function planInstall(claudeDir) {
   return { claudeDir, ops, settingsUntouched: true };
 }
 
-export function applyInstall(claudeDir, { apply = false } = {}) {
+export const installHash = (ops) => sha256(JSON.stringify(ops.map((o) => [o.op, o.path, sha256(o.content)])));
+export function applyInstall(claudeDir, { apply = false, confirm = null } = {}) {
   const dry = planInstall(claudeDir);
-  const summary = { claudeDir, operations: dry.ops.map((o) => ({ op: o.op, path: o.path })), settingsUntouched: true };
+  const summary = { claudeDir, planHash: installHash(dry.ops), operations: dry.ops.map((o) => ({ op: o.op, path: o.path })), settingsUntouched: true };
   if (!apply) return { applied: false, ...summary };
-  if (!isAuthorized(claudeDir, "global", "global-install")) throw new PmError("UNAUTHORIZED", "global install needs a recorded owner authorization: `authorize --scope global-install --by \"<owner instruction>\"`");
+  requireConfirm(confirm, summary.planHash, "global install");
   return withLock(join(claudeDir, ".pm-install.lock"), "global install", () => {
     const plan = planInstall(claudeDir); // re-planned under the lock so a racing install cannot make this one stale
     if (!plan.ops.length) return { applied: false, nothingToDo: true, ...summary, operations: [] };
@@ -73,8 +73,7 @@ export function applyInstall(claudeDir, { apply = false } = {}) {
 const INSTALL_ID = /^install-[a-z0-9]+-[a-f0-9]{6}$/;
 const inside = (base, p) => { const r = relative(resolve(base), resolve(p)); return r !== "" && r.split(/[\\/]/)[0] !== ".." && !isAbsolute(r); };
 
-export function uninstall(claudeDir, { id = null } = {}) {
-  if (!isAuthorized(claudeDir, "global", "global-install")) throw new PmError("UNAUTHORIZED", "uninstall needs the global-install authorization");
+export function uninstall(claudeDir, { id = null, confirm = null } = {}) {
   const root = join(claudeDir, "backups");
   const load = (d) => readJson(join(root, d, "manifest.json"));
   if (id !== null && !INSTALL_ID.test(id)) throw new PmError("BAD_INSTALL_ID", `install id ${JSON.stringify(id)} is not valid`);
@@ -82,6 +81,7 @@ export function uninstall(claudeDir, { id = null } = {}) {
   // Skip empty manifests (older versions wrote them for no-op installs): the latest install that changed something is the one to undo.
   const pick = id ?? [...ids].reverse().find((d) => (load(d)?.files ?? []).length > 0);
   if (!pick) throw new PmError("NO_INSTALL", "no recorded installation to roll back");
+  requireConfirm(confirm, pick, "uninstall");
   const manifest = load(pick);
   if (!manifest || manifest.id !== pick || !Array.isArray(manifest.files)) throw new PmError("NO_MANIFEST", `manifest for ${pick} missing or malformed`);
   // The manifest is data on disk: every path in it must stay inside the Claude directory and every backup inside this install's backup folder.

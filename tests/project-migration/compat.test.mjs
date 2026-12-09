@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeHome, pm, put, standardsRepo, tmp } from "./fixtures.mjs";
-import { authorize } from "./helpers.mjs";
 
 const ledger = (home, entries) => { mkdirSync(join(home, "governance"), { recursive: true }); writeFileSync(join(home, "governance", "approved-standards.json"), JSON.stringify({ schema: 1, approved: entries })); };
 const OBL = (...ids) => JSON.stringify({ schema: 1, obligations: ids.map((id) => ({ id, trigger: "t", actor: "a", action: "x", destination: ["constitution.md"] })) });
@@ -36,10 +35,10 @@ test("obligations file: stable unique ids required; missing approval commit bloc
 });
 
 test("resolve maps a commit-exact pin to the verified snapshot and refuses missing, ambiguous and corrupt ones", () => {
-  const home = claudeHome(); authorize(home, "x", "global-install");
+  const home = claudeHome();
   const repo = standardsRepo(undefined, { manifest: { schema_version: 2 }, files: { "governance/ai-agent-standards/procedures/INDEX.md": "# Index\n", "governance/ai-agent-standards/procedures/delivery.md": "# Delivery\n" } });
   ledger(home, [{ version: "4.0.0", commit: repo.commit }]);
-  assert.equal(pm(["sync", "install", "--apply", "--source", repo.root, "--claude-dir", home, "--json"]).code, 0);
+  assert.equal(pm(["sync", "install", "--apply", "--confirm", repo.commit, "--source", repo.root, "--claude-dir", home, "--json"]).code, 0);
   const proj = tmp("pinproj-"); put(proj, "CLAUDE.md", `# P\n\n<!-- pm:pin version=4.0.0 commit=${repo.commit} -->\n- Never push to main.\n`);
   let r = pm(["resolve", proj, "--procedure", "delivery", "--claude-dir", home, "--json"]);
   assert.equal(r.code, 0, r.out + r.err); assert.equal(r.json.status, "resolved"); assert.equal(r.json.exactCommit, true); assert.match(r.json.procedure, /delivery\.md$/); assert.ok(r.json.procedureIndex);
@@ -54,6 +53,6 @@ test("resolve maps a commit-exact pin to the verified snapshot and refuses missi
 
 test("a version-only pin is reported as not commit-exact", () => {
   const home = claudeHome(); const proj = tmp("vonly-"); put(proj, "CLAUDE.md", "# P\n\n<!-- pm:pin version=4.0.0 -->\n- Never push to main.\n");
-  const r = pm(["plan", proj, "--json", "--claude-dir", home]);
-  assert.ok(r.json.warnings.some((w) => w.code === "pin-not-commit-exact"));
+  const r = pm(["resolve", proj, "--claude-dir", home, "--json"]);
+  assert.equal(r.json.exactCommit, false); assert.notEqual(r.json.status, "resolved");
 });
