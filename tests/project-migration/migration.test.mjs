@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ORDINARY_CLAUDE, claudeHome, gitInit, ordinaryProject, pm, put, sh, tmp } from "./fixtures.mjs";
 import { authorize, copyDir, digest, full, gitStatus, grepFiles, has, list, migrate, read, state, walkFiles } from "./helpers.mjs";
 
@@ -224,7 +224,7 @@ test("mixed project is detected and refused; separation report is read-only", ()
 test("special-handling exclusion list blocks a project by name", () => {
   const root = ordinaryProject(); const home = claudeHome();
   mkdirSync(join(home, "state"), { recursive: true });
-  writeFileSync(join(home, "state", "pm-config.json"), JSON.stringify({ excluded: [{ match: root.split("/").pop().slice(0, 9), reason: "needs separate recovery" }] }));
+  writeFileSync(join(home, "state", "pm-config.json"), JSON.stringify({ excluded: [{ match: basename(root).slice(0, 9), reason: "needs separate recovery" }] }));
   const r = pm(["plan", root, "--json", "--claude-dir", home]);
   assert.equal(r.code, 2);
   assert.ok(r.json.blockers.some((b) => b.code === "special-handling"));

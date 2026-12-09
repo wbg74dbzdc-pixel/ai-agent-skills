@@ -113,8 +113,12 @@ test("installed snapshot files are byte-identical to the approved git blobs (CRL
   const r = pm(["sync", "install", "--source", root, "--apply", "--claude-dir", home, "--json"]);
   assert.equal(r.code, 0, r.out + r.err);
   const cur = JSON.parse(readFileSync(join(home, "governance", "current.json"), "utf8"));
-  assert.ok(readFileSync(join(cur.path, "constitution.md")).equals(Buffer.from("# C\r\n\r\nline without final newline")));
+  // Compare with the committed blob itself (git on Windows may normalize line endings at commit time via autocrlf).
+  const blob = spawnSync("git", ["show", `${commit}:governance/ai-agent-standards/constitution.md`], { cwd: root }).stdout;
+  assert.ok(readFileSync(join(cur.path, "constitution.md")).equals(blob));
+  assert.ok(!blob.toString().endsWith("\n"), "blob must keep the missing final newline");
 });
 import { mkdtempSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 function tmp2() { const d = mkdtempSync(join(tmpdir(), "snap-")); mkdirSync(join(d, "governance/ai-agent-standards"), { recursive: true }); return d; }
