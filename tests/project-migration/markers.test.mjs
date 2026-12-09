@@ -7,7 +7,7 @@ import { markerIds, reconcile } from "../../skills/project-migration/scripts/lib
 import { safeguardUnits } from "../../skills/project-migration/scripts/lib/safeguards.mjs";
 
 test("marked blocks and single marked units are retained verbatim even with no rule-like wording", () => {
-  const t = ["# Notes", "", "<!-- pm:safeguard id=OBL-REL-001 -->", "Blue is the colour of release branches.", "", "Second paragraph inside the block.", "<!-- /pm:safeguard -->", "", "Plain prose about weather.", "", "<!-- pm:safeguard id=OBL-REL-002 -->", "Releases go out on Tuesdays.", "", "Unrelated trailing prose."].join("\n");
+  const t = ["# Notes", "", "<!-- pm:safeguard id=OBL-REL-001 -->", "Blue is the colour of release branches.", "", "Second paragraph inside the block.", "<!-- /pm:safeguard -->", "", "## Overview", "", "Plain prose about weather.", "", "<!-- pm:safeguard id=OBL-REL-002 -->", "Releases go out on Tuesdays.", "", "## History", "", "Unrelated trailing prose."].join("\n");
   const kept = safeguardUnits(t, {}).lines.join("\n");
   assert.match(kept, /Blue is the colour/); assert.match(kept, /Second paragraph inside/); assert.match(kept, /Releases go out on Tuesdays/);
   assert.doesNotMatch(kept, /weather|Unrelated trailing/);

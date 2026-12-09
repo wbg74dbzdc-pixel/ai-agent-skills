@@ -73,13 +73,13 @@ export function safeJoin(root, rel) {
   }
   const full = resolve(root, rel);
   const back = relative(resolve(root), full);
-  if (!back || back.startsWith("..") || isAbsolute(back)) throw bad("escapes project");
+  if (!back || back.split(/[\\/]/)[0] === ".." || isAbsolute(back)) throw bad("escapes project");
   let probe = full;
   while (!existsSync(probe) && probe !== dirname(probe)) probe = dirname(probe);
   let realRoot; let realProbe;
   try { realRoot = realpathSync(resolve(root)); realProbe = realpathSync(probe); } catch { throw bad("cannot resolve"); }
   const inside = relative(realRoot, realProbe);
-  if (inside.startsWith("..") || isAbsolute(inside)) throw bad("resolves outside the project through a link or junction");
+  if (inside.split(/[\\/]/)[0] === ".." || isAbsolute(inside)) throw bad("resolves outside the project through a link or junction");
   return full;
 }
 export const MIG_ID = /^m-[a-z0-9]+-[a-f0-9]{6}$/;
@@ -149,14 +149,17 @@ export function walk(root, { ignore = DEFAULT_IGNORE, maxDepth = 40, skip = () =
   return out;
 }
 
+// Repository-controlled configuration must never run code during inspection (fsmonitor, hooks, external diff/textconv).
+const SAFE_GIT = ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`, "-c", "protocol.ext.allow=never", "-c", "diff.external=", "--no-optional-locks"];
+const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_EXTERNAL_DIFF: "" };
 export function git(cwd, args, { env = {}, input } = {}) {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...env }, input, maxBuffer: 64 << 20 });
+  const r = spawnSync("git", [...SAFE_GIT, ...args], { cwd, encoding: "utf8", env: { ...process.env, ...SAFE_ENV, ...env }, input, maxBuffer: 64 << 20 });
   return { ok: r.status === 0, code: r.status, out: (r.stdout || "").trimEnd(), err: (r.stderr || "").trim() };
 }
 
 // Raw bytes of a command's stdout (for git blobs: never decode, trim or re-encode).
 export function gitBuffer(cwd, args) {
-  const r = spawnSync("git", args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 256 << 20 });
+  const r = spawnSync("git", [...SAFE_GIT, ...args], { cwd, env: { ...process.env, ...SAFE_ENV }, maxBuffer: 256 << 20 });
   return { ok: r.status === 0, out: r.stdout, err: (r.stderr || "").toString().trim() };
 }
 

@@ -2,7 +2,7 @@
 // project-migration CLI. Deterministic, dependency-free. Dry-run is the default for anything that writes.
 // Exit codes: 0 ok · 1 error · 2 refused/blocked · 3 verification failed · 75 locked by another operation.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PmError, atomicWrite, claudeDir as cfgDir, defaultClaudeDir, requireTrustedRoot, trustedRootsPath, isDir, nowIso, parseArgs, readJson, readText, safeJoin, sha256, writeJson } from "./lib/util.mjs";
@@ -187,10 +187,13 @@ async function main() {
     case "benchmark": { const r = benchmark(path, profile, { queries: String(flags.queries ?? "").split(";").filter(Boolean) }); say(r); return 0; }
     case "separation-report": {
       const r = separationReport(path);
-      if (flags.out) { // never inside the project (or its git data): reports about a project must not change it
-        const dest = resolve(String(flags.out)); const rel = relative(resolve(path), dest);
-        if (!(rel.startsWith("..") || isAbsolute(rel)) ) throw new PmError("UNSAFE_OUT", "--out must be a file OUTSIDE the project being inspected; this command never writes into it");
-        atomicWrite(dest, r.markdown);
+      if (flags.out) { // review #3 D3/D4: a bare file name, written only into the controlled reports folder, never overwriting
+        const name = String(flags.out);
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.md$/.test(name)) throw new PmError("UNSAFE_OUT", "--out must be a bare file name ending in .md (letters, digits, . _ -); the report is written under <claude>/state/reports/ and nowhere else");
+        const dir = join(CD, "state", "reports"); mkdirSync(dir, { recursive: true });
+        const dest = join(dir, name);
+        try { writeFileSync(dest, r.markdown, { flag: "wx" }); } catch (e) { throw new PmError("OUT_EXISTS", `cannot create ${name} in the reports folder (${e.code}); existing files are never overwritten`); }
+        r.reportPath = dest;
       }
       say({ mixed: r.mixed.isMixed, rows: r.rows }, r.markdown); return 0;
     }

@@ -55,13 +55,6 @@ test("resume refuses when a not-yet-written source changed after the crash", () 
 import { existsSync, mkdirSync } from "node:fs";
 import { tmp } from "./fixtures.mjs";
 
-test("separation-report --out refuses the project and its sibling-prefix lookalikes, writes only outside", () => {
-  const root = ordinaryProject(); const sibling = `${root}-evil`; mkdirSync(sibling, { recursive: true });
-  const r = pm(["separation-report", root, "--out", join(root, "x.md")]); assert.notEqual(r.code, 0);
-  assert.ok(!existsSync(join(root, "x.md")));
-  const ok = pm(["separation-report", root, "--out", join(sibling, "x.md")]); assert.equal(ok.code, 0); // a sibling is outside the project
-});
-
 test("uninstall refuses a tampered manifest (path outside .claude, bad id, settings.json) and needs authorization", () => {
   const home = claudeHome(); authorize(home, "x", "global-install");
   assert.equal(pm(["install", "--apply", "--json", "--claude-dir", home]).code, 0);

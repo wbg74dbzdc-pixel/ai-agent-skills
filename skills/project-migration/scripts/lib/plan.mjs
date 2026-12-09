@@ -127,6 +127,7 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
       reconciliation.sources.push({ path: src.path, marked: r.marked.length, strong: r.strong.length, weak: r.weak.length, extractorGaps: gaps.length });
     }
     if (reconciliation.extractorGaps) warnings.push({ code: "extractor-gap", message: `independent reconciliation found ${reconciliation.extractorGaps} requirement-like line(s) the primary extractor had missed; they were added to the retained safeguards. Review them in the plan.` });
+    if (blockers.some((b) => b.code === "secret-like-content")) built.safeguards = built.safeguards.map((l) => (findSecretLike(l).length ? "[line withheld: looks like a credential]" : l));
     model = { name: h1 ?? basename(root), reconciliation, pins: built.pins, safeguards: built.safeguards, sourcesSha: sha256(sources.map((s) => `${s.path}:${s.sha}`).join("|")), sources: sources.map((s) => ({ path: s.path, sha: s.sha })) };
     if (conflicts.length) warnings.push({ code: "conflicting-sections", message: `same-named sections differ between files: ${conflicts.map((c) => `"${c.heading}" (${c.files.join(" vs ")})`).join("; ")}. Both versions are preserved; the owner/lead must reconcile.` });
     if (model.safeguards.length > profile.instructionBudget.safeguardLinesWarnAbove) warnings.push({ code: "large-safeguard-block", message: `${model.safeguards.length} safeguard lines retained in the instruction file (over ${profile.instructionBudget.safeguardLinesWarnAbove}). Safety wins over size; review for consolidation.` });

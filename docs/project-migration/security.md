@@ -37,3 +37,11 @@ The terminal gate and trusted roots raise the bar but are still not a boundary a
 ## Not covered
 
 No sandboxing of the project's own verify command (`--verify-cmd` runs a shell command the owner supplies). No protection against a malicious owner account. Windows behavior is exercised only by the CI matrix once the branch is pushed; it has not been run by hand.
+
+## Review #3 corrections (2026-12-09)
+
+- **The terminal gate is a speed bump, not a boundary.** Review #3 reproduced a bypass: an agent that can allocate a pseudo-terminal (for example with Python `pty`) can satisfy the TTY check and type the confirmation code itself. Earlier wording that implied otherwise was an overclaim. The real boundaries are outside this engine: run the agent as a separate OS account or sandbox that cannot write `~/.claude/state` and `~/.claude/governance`, and keep the Edit/Write/Bash deny rules reported by `security-check`.
+- **`separation-report --out`** now accepts only a bare `*.md` file name. It is created exclusively (never overwrites, never follows a link) under `<claude>/state/reports/`. The skill's pre-approved Bash rule for `separation-report` therefore cannot overwrite settings or arbitrary files.
+- **Git hardening.** Every git call runs with `core.fsmonitor=false`, hooks disabled, no external diff, no optional locks and no system config, so repository-controlled configuration cannot execute code during read-only commands.
+- **Snapshot resolution requires the approval ledger.** `resolve` returns `unapproved` for an installed snapshot whose version is not on the ledger.
+- **Known limits (not fixed):** a spoofed `HOME` selects a different default root; the ledger has no external anchor, so a full replay of an older ledger plus head is undetectable; very large marker blocks are retained whole by design; a hostile committed lock file can delay a run until staleness rules expire it.

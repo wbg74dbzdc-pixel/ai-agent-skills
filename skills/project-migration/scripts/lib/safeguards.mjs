@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 
 const LEX = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "profiles", "safeguard-lexicon.json"), "utf8"));
 const quotes = (s) => s.replace(/[‘’ʼ]/g, "'");
+// Move-out needs POSITIVE evidence: only sections under clearly descriptive headings may leave the always-loaded file.
+// Anything else (unknown, neutral or missing headings) is kept whole, because a rule can sit anywhere (review #3).
+const DESC = /^\s*(?:overview|about(?: this project| the project)?|introduction|intro|architecture|system design|history|changelog|release notes|roadmap|glossary|(?:project|file|directory|repo(?:sitory)?) (?:structure|layout)|installation|install|getting started|quick ?start|usage|api(?: reference)?|examples?|faq|credits|acknowledg\w*|tech(?:nology)? stack|screenshots?|table of contents)\s*$/i;
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const ATX = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 const IMPORT = /(?:^|\s)@[\w.~/\\-]*[/.\\][\w./\\-]*/;
@@ -45,6 +48,7 @@ export function safeguardUnits(text, profile = {}) {
 
   // headings (ATX and setext) and the rule-like context at each line
   const ruleCtx = new Array(lines.length).fill(false);
+  const descCtx = new Array(lines.length).fill(false);
   const headingLine = new Array(lines.length).fill(false);
   const stack = [];
   lines.forEach((l, i) => {
@@ -56,10 +60,11 @@ export function safeguardUnits(text, profile = {}) {
     }
     if (level !== null) {
       while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
-      stack.push({ level, rule: headingRe.test(quotes(title)) });
+      stack.push({ level, rule: headingRe.test(quotes(title)), desc: DESC.test(title.replace(/[*_`:#]/g, "")) });
       headingLine[i] = true;
     }
     ruleCtx[i] = stack.some((s) => s.rule);
+    descCtx[i] = stack.length > 0 && stack.some((s) => s.desc);
   });
 
   // units
@@ -87,7 +92,7 @@ export function safeguardUnits(text, profile = {}) {
     let keep = false;
     if (u.kind === "heading") keep = ruleCtx[u.start] && /\S/.test(lines.slice(u.end + 1).find((x) => x.trim()) ?? "") && headingRe.test(quotes(body.replace(/^#+\s*/, "")));
     else {
-      keep = matches(body) || ruleCtx[u.start] || IMPORT.test(body) || nonEnglish(body) || (carry && u.kind === "item");
+      keep = matches(body) || ruleCtx[u.start] || IMPORT.test(body) || nonEnglish(body) || (carry && u.kind === "item") || !descCtx[u.start];
       if (u.kind === "heading" || u.kind === "para" || u.kind === "row" || u.kind === "fence" || u.kind === "comment") { if (!(u.kind === "para" && /:\s*$/.test(body.trim()))) carry = carry && false; }
       if (/:\s*$/.test(body.trim()) && keep) carry = true;
       else if (u.kind !== "item") carry = false;
@@ -109,6 +114,10 @@ export function safeguardUnits(text, profile = {}) {
   for (const u of out) for (let k = u.start; k <= u.end; k++) keepIdx.add(k);
   for (const k of markedLineIndexes(lines)) keepIdx.add(k); // explicit owner markers always win
   const retained = [...keepIdx].sort((a, b) => a - b).map((k) => lines[k].replace(/\s+$/, ""));
+  // never end inside an open code fence (a later append would otherwise render as code)
+  let open = null;
+  for (const l of retained) { const m = /^\s{0,3}(`{3,}|~{3,})/.exec(l); if (!m) continue; if (!open) open = m[1]; else if (m[1][0] === open[0] && m[1].length >= open.length && /^\s{0,3}[`~]+\s*$/.test(l)) open = null; }
+  if (open) retained.push(open);
   return { units: out.map((u) => ({ start: u.start + 1, end: u.end + 1, kind: u.kind })), lines: retained, totalUnits: units.filter((u) => u.kind !== "heading").length, keptUnits: out.filter((u) => u.kind !== "heading").length };
 }
 

@@ -33,7 +33,10 @@ export function markerIds(text) {
 // Lines covered by markers (block form: open..close; line form: the marker plus the unit that follows it).
 export function markedLineIndexes(lines) {
   const out = new Set();
+  const inFence = new Array(lines.length).fill(false); let fo = null;
+  lines.forEach((l, i) => { const m = /^\s{0,3}(`{3,}|~{3,})/.exec(l); if (fo) { inFence[i] = true; if (m && m[1][0] === fo[0] && m[1].length >= fo.length && /^\s{0,3}[`~]+\s*$/.test(l)) fo = null; } else if (m) { fo = m[1]; inFence[i] = true; } });
   for (let i = 0; i < lines.length; i++) {
+    if (inFence[i]) continue; // a marker shown inside a code example is documentation, not a declaration
     if (!OPEN.test(lines[i]) || CLOSE.test(lines[i])) continue;
     let j = -1;
     for (let k = i + 1; k < lines.length; k++) { if (OPEN.test(lines[k])) break; if (CLOSE.test(lines[k])) { j = k; break; } }

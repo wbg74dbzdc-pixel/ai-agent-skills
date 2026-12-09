@@ -66,7 +66,7 @@ test("roots map joins registry ids to folders whose names differ", () => {
 });
 
 const BIG = (() => {
-  const secs = ["Overview", "Architecture", "Networking", "Persistence", "Rendering", "Audio", "Input handling", "Save format", "Modding API", "Localization", "Telemetry", "Packaging"];
+  const secs = ["Overview", "Architecture", "History", "Changelog", "Roadmap", "Glossary", "Installation", "Usage", "API reference", "Examples", "FAQ", "Credits"];
   const body = (n) => Array.from({ length: 28 }, (_, i) => `- ${n} detail ${i + 1}: the ${n.toLowerCase()} subsystem uses documented conventions and keeps state local to its module.`).join("\n");
   return `# Big Project\n\n${secs.map((s) => `## ${s}\n${body(s)}\n`).join("\n")}\n## Safeguards\n- Never ship without the release checklist.\n- Do not delete saves without approval.\n`;
 })();
@@ -75,21 +75,21 @@ test("targeted retrieval loads far less than reading the whole instruction docum
   const root = tmp("big-"); put(root, "CLAUDE.md", BIG); put(root, "src/a.js", "1\n"); gitInit(root);
   const home = claudeHome(); authorize(home, root);
   assert.equal(migrate(home, root).code, 0);
-  const b = pm(["benchmark", root, "--queries", "save format;audio;modding api", "--json"]);
+  const b = pm(["benchmark", root, "--queries", "changelog;glossary;roadmap", "--json"]);
   const { alwaysLoaded, queries } = b.json;
   assert.ok(alwaysLoaded.afterBytes < alwaysLoaded.beforeBytes * 0.1, `always-loaded ${alwaysLoaded.beforeBytes} -> ${alwaysLoaded.afterBytes}`);
   for (const q of queries) { assert.ok(q.hits > 0, q.query); assert.ok(q.reductionVsFullRead > 70, `${q.query}: ${q.reductionVsFullRead}%`); }
-  const s = pm(["kb", "search", root, "save", "format", "--json"]);
-  assert.match(s.json.results[0].id, /save-format/);
+  const s = pm(["kb", "search", root, "changelog", "--json"]);
+  assert.match(s.json.results[0].id, /changelog/);
   const g = pm(["kb", "get", root, s.json.results[0].id, "--lines", "1-12"]);
-  assert.match(g.out, /Save format/);
+  assert.match(g.out, /Changelog/);
   assert.ok(g.out.split("\n").length < 30);
 });
 
 test("knowledge get reports a stale index instead of guessing", () => {
   const root = tmp("stale-"); put(root, "CLAUDE.md", BIG); gitInit(root);
   const home = claudeHome(); authorize(home, root); migrate(home, root);
-  const s = pm(["kb", "search", root, "audio", "--json"]);
+  const s = pm(["kb", "search", root, "changelog", "--json"]);
   const f = join(root, s.json.results[0].path);
   writeFileSync(f, "changed\n");
   const g = pm(["kb", "get", root, s.json.results[0].id, "--json"]);

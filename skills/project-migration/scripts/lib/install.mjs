@@ -1,7 +1,7 @@
 // Global installation into the user-level Claude directory (Windows: %USERPROFILE%\.claude). Copies rather than
 // symlinks (symlinks need elevated rights on Windows). Every touched existing file is backed up; uninstall reverses
 // the recorded manifest. settings.json is never modified.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { readFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PmError, atomicWrite, nowIso, randomId, readJson, readText, sha256, sha256File, walk, writeJson, rmEmptyDirs } from "./util.mjs";
@@ -27,8 +27,8 @@ export function planInstall(claudeDir) {
   for (const rel of walk(SKILL_SRC, { ignore: new Set(["node_modules", ".git"]) })) {
     const from = join(SKILL_SRC, rel);
     const to = join(dest, rel);
-    const content = readText(from);
-    const cur = existsSync(to) ? sha256(readText(to)) : null;
+    const content = readFileSync(from);
+    const cur = existsSync(to) ? sha256(readFileSync(to)) : null;
     if (cur !== sha256(content)) ops.push({ op: cur ? "modify" : "create", path: to, content });
   }
   const ledgerPath = join(claudeDir, "governance", "approved-standards.json");
@@ -71,7 +71,7 @@ export function applyInstall(claudeDir, { apply = false } = {}) {
 }
 
 const INSTALL_ID = /^install-[a-z0-9]+-[a-f0-9]{6}$/;
-const inside = (base, p) => { const r = relative(resolve(base), resolve(p)); return r !== "" && !r.startsWith("..") && !isAbsolute(r); };
+const inside = (base, p) => { const r = relative(resolve(base), resolve(p)); return r !== "" && r.split(/[\\/]/)[0] !== ".." && !isAbsolute(r); };
 
 export function uninstall(claudeDir, { id = null } = {}) {
   if (!isAuthorized(claudeDir, "global", "global-install")) throw new PmError("UNAUTHORIZED", "uninstall needs the global-install authorization");

@@ -122,6 +122,9 @@ export function resolvePin({ claudeDir, pin }) {
   if (bad.length) return { status: "corrupt", ...detailBase, root, detail: `snapshot does not match its REVISION.json (${bad.slice(0, 3).join(", ")})` };
   const rev = readJson(join(root, "REVISION.json"));
   if (exact && rev?.commit && rev.commit !== pin.commit) return { status: "corrupt", ...detailBase, root, detail: "snapshot commit differs from the pinned commit" };
+  // A snapshot on disk is not authority: the version must still be on the owner's approval ledger (review #3 D8).
+  const entry = (loadLedger(claudeDir).approved ?? []).find((a) => a.version === pin.version);
+  if (!entry) return { status: "unapproved", ...detailBase, root, detail: `snapshot ${pin.version} is installed but not in the approval ledger; it will not be used` };
   const idx = join(root, "procedures", "INDEX.md");
   return { status: "resolved", ...detailBase, root, snapshotCommit: rev?.commit ?? null, schemaVersion: rev?.schema_version ?? 1, procedureIndex: existsSync(idx) ? idx : null, note: exact ? "exact commit match" : "version-only pin: not commit-exact" };
 }
@@ -175,7 +178,7 @@ export function rollbackRevision(claudeDir) {
     if (!cur?.previous) throw new PmError("NO_PREVIOUS", "no previous standards revision recorded");
     const prev = cur.previous;
     const rel = typeof prev.path === "string" ? relative(resolve(govDir(claudeDir)), resolve(prev.path)) : "..";
-    if (rel.startsWith("..") || isAbsolute(rel) || rel.includes("/") || rel.includes("\\")) throw new PmError("UNSAFE_PREVIOUS", `previous snapshot path ${JSON.stringify(prev.path)} is not directly inside the governance folder`);
+    if (rel.split(/[\\/]/)[0] === ".." || isAbsolute(rel) || rel.includes("/") || rel.includes("\\")) throw new PmError("UNSAFE_PREVIOUS", `previous snapshot path ${JSON.stringify(prev.path)} is not directly inside the governance folder`);
     if (!existsSync(prev.path)) throw new PmError("PREVIOUS_MISSING", `previous snapshot missing: ${prev.path}`);
     const bad = snapshotProblems(prev.path);
     if (bad.length) throw new PmError("SNAPSHOT_CORRUPT", `previous snapshot does not match its REVISION.json (${bad.slice(0, 3).join(", ")})`);
