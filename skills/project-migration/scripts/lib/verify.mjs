@@ -1,10 +1,12 @@
 // Post-apply verification. Each check records PASS/FAIL/SKIP with evidence; nothing is assumed.
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { exists, findSecretLike, normalizeLine, readJson, readText, sha256, sha256File } from "./util.mjs";
+import { exists, findSecretLike, normalizeLine, opBytes, readJson, readText, safeJoin, sha256, sha256File } from "./util.mjs";
+import { readFileSync, readdirSync } from "node:fs";
+import { allowedPath } from "./migrate.mjs";
 import { treeDigest } from "./inventory.mjs";
 import { readJsonLines } from "./util.mjs";
-import { search } from "./knowledge.mjs";
+import { safeguardLinesOf, search } from "./knowledge.mjs";
 
 export function verifyMigration({ root, profile, migDir, plan, verifyCommand = null }) {
   const checks = [];
@@ -19,7 +21,7 @@ export function verifyMigration({ root, profile, migDir, plan, verifyCommand = n
   const wrong = [];
   for (const s of plan._steps) for (const o of s.ops) {
     const f = join(root, o.path);
-    if (!exists(f) || sha256File(f) !== sha256(o.content)) wrong.push(o.path);
+    if (!exists(f) || sha256File(f) !== sha256(opBytes(o))) wrong.push(o.path);
   }
   add("outputs-match-plan", wrong.length === 0, wrong.length ? `mismatched: ${wrong.join(", ")}` : `${touched.size} files match their planned content`);
 
@@ -30,33 +32,46 @@ export function verifyMigration({ root, profile, migDir, plan, verifyCommand = n
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) if (before[k] !== after[k] && !touched.has(k)) changed.push(k);
   add("no-unplanned-changes", changed.length === 0, changed.length ? `unplanned: ${changed.slice(0, 10).join(", ")}` : `${Object.keys(before).length} pre-existing files checked; only planned paths differ`);
 
-  // 3. No data loss: every non-trivial original line is retained in the new instruction set or knowledge files,
-  //    and the verbatim original is retained in the legacy copy.
-  const newText = [];
-  for (const s of plan._steps) for (const o of s.ops) if (o.path.startsWith(profile.knowledgeDir) || /^(CLAUDE|AGENTS)\.md$/.test(o.path)) newText.push(o.content);
-  const haystack = new Set(newText.join("\n").split(/\r?\n/).map(normalizeLine));
+  // 3. No data loss, judged against the checkpoint and the files on disk, not against the plan.
+  //    Every original source must be preserved byte-for-byte (compared with the pre-migration tree), and every
+  //    non-trivial original line must be present in the migrated knowledge or instruction files as written to disk.
+  const legacyOps = plan._steps.flatMap((s) => s.ops).filter((o) => o.path.startsWith(profile.legacyDir));
+  const diskText = [];
+  const walkDisk = (rel) => { for (const e of readdirSync(join(root, rel), { withFileTypes: true })) { const r = `${rel}/${e.name}`; if (e.isDirectory()) walkDisk(r); else diskText.push(readFileSync(join(root, r), "utf8")); } };
+  if (exists(join(root, profile.knowledgeDir))) walkDisk(profile.knowledgeDir);
+  for (const f of ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"]) if (exists(join(root, f))) diskText.push(readFileSync(join(root, f), "utf8"));
+  const haystack = new Set(diskText.join("\n").split(/\r?\n/).map(normalizeLine));
   const lost = [];
   let originalLines = 0;
-  const legacyOps = plan._steps.flatMap((s) => s.ops).filter((o) => o.path.startsWith(profile.legacyDir));
-  for (const lo of legacyOps) {
-    for (const line of lo.content.split(/\r?\n/)) {
+  const sources = plan.model?.sources ?? [];
+  for (const src of plan.mode === "fresh" ? sources : []) {
+    const legacyPath = `${profile.legacyDir}/${src.path.replace(/[\\/]/g, "__")}.${src.sha.slice(0, 8)}`;
+    const lf = join(root, legacyPath);
+    if (!exists(lf)) { lost.push(`legacy copy missing for ${src.path}`); continue; }
+    const legacySha = sha256File(lf);
+    if (before[src.path] !== undefined && legacySha !== before[src.path]) lost.push(`legacy copy of ${src.path} is not byte-identical to the pre-migration file`);
+    if (legacySha !== src.sha) lost.push(`legacy copy of ${src.path} does not match the source that was planned`);
+    for (const line of readFileSync(lf, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/)) {
       const n = normalizeLine(line);
       if (n.length < 3) continue;
       originalLines++;
       if (!haystack.has(n)) lost.push(line.trim().slice(0, 80));
     }
-    const lf = join(root, lo.path);
-    if (!exists(lf) || sha256File(lf) !== sha256(lo.content)) lost.push(`legacy copy mismatch ${lo.path}`);
   }
-  add("no-data-loss", lost.length === 0, lost.length ? `${lost.length} original line(s) not found in migrated files, e.g. "${lost[0]}"` : `${originalLines} original lines all present in migrated files; verbatim originals kept in ${profile.legacyDir}/`);
+  add("no-data-loss", lost.length === 0, lost.length ? `${lost.length} problem(s), e.g. "${lost[0]}"` : `${originalLines} original lines present in migrated files on disk; ${legacyOps.length} verbatim original(s) byte-identical to the pre-migration files`);
 
-  // 4. Project safeguards survive verbatim in the minimal instruction file.
+  // 4. Project safeguards recomputed from the preserved original and looked up in the instruction files on disk.
   if (plan.model) {
-    const instr = plan._steps.flatMap((s) => s.ops).filter((o) => /^(CLAUDE|AGENTS)\.md$/.test(o.path) && /Project safeguards/.test(o.content));
-    const text = instr.map((o) => o.content).join("\n");
-    const missing = plan.model.safeguards.filter((l) => !text.includes(l));
-    add("safeguards-retained", instr.length > 0 ? missing.length === 0 : plan.model.safeguards.length === 0 || plan.mode === "managed", missing.length ? `${missing.length} safeguard line(s) missing` : `${plan.model.safeguards.length} safeguard line(s) retained verbatim`);
-    const pinsKept = plan.pins.update ? true : plan.model.pins.length === 0 || instr.length === 0 || plan.model.pins.every((p) => text.includes(p));
+    const instrText = ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"].filter((f) => exists(join(root, f))).map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+    const instrLines = new Set(instrText.split(/\r?\n/).map((l) => l.replace(/\s+$/, "")));
+    let required = plan.model.safeguards;
+    if (plan.mode === "fresh") {
+      required = [];
+      for (const src of sources) { const lf = join(root, `${profile.legacyDir}/${src.path.replace(/[\\/]/g, "__")}.${src.sha.slice(0, 8)}`); if (exists(lf)) required.push(...safeguardLinesOf(readFileSync(lf, "utf8").replace(/^\uFEFF/, ""), profile)); }
+    }
+    const missing = required.filter((l) => normalizeLine(l).length >= 3 && !instrLines.has(l.replace(/\s+$/, "")));
+    add("safeguards-retained", missing.length === 0, missing.length ? `${missing.length} safeguard line(s) missing from the instruction file, e.g. "${missing[0].trim().slice(0, 80)}"` : `${required.length} safeguard line(s) recomputed from the preserved originals are present verbatim`);
+    const pinsKept = plan.pins.update ? true : plan.model.pins.length === 0 || plan.model.pins.every((p) => instrText.includes(p));
     add("governance-pin-preserved-or-authorized", pinsKept, plan.pins.update ? `pin updated to ${plan.pins.update.to} under recorded authorization` : "pin lines unchanged");
   }
 
@@ -78,7 +93,7 @@ export function verifyMigration({ root, profile, migDir, plan, verifyCommand = n
   checks.push({ name: "instruction-size", status: longest <= budget ? "PASS" : "WARN", detail: `${longest} lines (budget ${budget}); always-loaded bytes ${plan.inventory.alwaysLoadedBytesBefore} -> ${plan.inventory.alwaysLoadedBytesAfter ?? "n/a"}` });
 
   // 7. Authorization boundaries.
-  const outside = done.filter((e) => e.path.startsWith("..") || /^[a-zA-Z]:|^\//.test(e.path));
+  const outside = done.filter((e) => { try { safeJoin(root, e.path); return !allowedPath(profile, e.path); } catch { return true; } });
   add("writes-inside-project-only", outside.length === 0, outside.length ? `outside: ${outside.map((e) => e.path).join(", ")}` : "all writes are project-relative");
   const secretHits = [];
   for (const s of plan._steps) for (const o of s.ops) { const hits = findSecretLike(o.content); if (hits.length) secretHits.push(o.path); }

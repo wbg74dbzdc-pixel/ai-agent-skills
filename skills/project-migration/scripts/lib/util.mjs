@@ -5,7 +5,7 @@ import {
   closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
   renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export class PmError extends Error {
   constructor(code, message, details = {}) {
@@ -39,6 +39,33 @@ export function readText(path) {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   return text;
 }
+// Raw-byte reader for instruction sources. Never guesses: text is returned only for valid UTF-8 (optional BOM).
+export function readSource(path) {
+  const buffer = readFileSync(path);
+  const utf16 = (buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff);
+  let text = null;
+  let problem = null;
+  if (utf16) problem = "utf-16";
+  else if (buffer.includes(0)) problem = "binary-or-utf-16-without-bom";
+  else {
+    try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer); } catch { problem = "not-valid-utf-8"; }
+    if (text && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  }
+  return { buffer, text, problem, sha: sha256(buffer) };
+}
+
+// Confine a repo-supplied relative path to the project root. Throws on anything that could escape.
+export function safeJoin(root, rel) {
+  if (typeof rel !== "string" || !rel || rel.includes("\0") || isAbsolute(rel) || /^[a-zA-Z]:/.test(rel) || rel.startsWith("\\") || rel.split(/[\\/]+/).includes("..")) throw new PmError("UNSAFE_PATH", `refusing unsafe path: ${JSON.stringify(String(rel)).slice(0, 120)}`);
+  const full = resolve(root, rel);
+  const back = relative(resolve(root), full);
+  if (!back || back.startsWith("..") || isAbsolute(back)) throw new PmError("UNSAFE_PATH", `path escapes the project: ${JSON.stringify(rel).slice(0, 120)}`);
+  return full;
+}
+export const MIG_ID = /^m-[a-z0-9]+-[a-f0-9]{6}$/;
+export function assertMigId(id) { if (typeof id !== "string" || !MIG_ID.test(id)) throw new PmError("UNSAFE_ID", `invalid migration id in project state: ${JSON.stringify(String(id)).slice(0, 60)}`); return id; }
+// Op content may be text or exact bytes (base64).
+export const opBytes = (op) => (op.encoding === "base64" ? Buffer.from(op.content, "base64") : op.content);
 export const exists = (p) => existsSync(p);
 export const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 export const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };

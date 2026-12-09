@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PmError, atomicWrite, claudeDir as cfgDir, isDir, nowIso, parseArgs, readJson, readText, writeJson } from "./lib/util.mjs";
+import { PmError, atomicWrite, claudeDir as cfgDir, isDir, nowIso, parseArgs, readJson, readText, safeJoin, writeJson } from "./lib/util.mjs";
 import { discoverRoots, inspectProject } from "./lib/inventory.mjs";
 import { buildPlan, publicPlan } from "./lib/plan.mjs";
 import { acceptDrift, renderReportMd, resumeMigration, rollbackMigration, runMigration } from "./lib/migrate.mjs";
@@ -126,7 +126,7 @@ async function main() {
         p.canApply = false;
       }
       if (!p.canApply) { say(publicPlan(p), describePlan(p)); publish(path, p, { status: "blocked" }); return 2; }
-      const r = runMigration({ root: path, profile, plan: p, claudeDir: CD, apply: Boolean(flags.apply), verifyCommand: flags["verify-cmd"] ?? null });
+      const r = runMigration({ root: path, profile, plan: p, claudeDir: CD, apply: Boolean(flags.apply), verifyCommand: flags["verify-cmd"] ?? null, replan: () => planFor(path) });
       const pub = r.status === "dry-run" || r.status === "up-to-date" ? null : publish(path, p, r);
       if (r.status === "dry-run" || r.status === "up-to-date") { say({ status: r.status, plan: publicPlan(p) }, `${describePlan(p)}\n(nothing was written)`); return 0; }
       say({ status: r.status, id: r.id, changed: r.changed, report: r.report, hub: pub }, `${r.status.toUpperCase()}: ${r.changed} file(s) written · migration ${r.id}\n${renderReportMd(r.report)}`);
@@ -156,7 +156,7 @@ async function main() {
     case "install": { const r = installer.applyInstall(CD, { apply: Boolean(flags.apply) }); say(r, `${r.applied ? "installed" : "dry-run (nothing written)"}: ${r.operations.length} file operation(s); settings.json untouched${r.installId ? `; rollback id ${r.installId}` : ""}\n${r.operations.map((o) => `  ${o.op} ${o.path}`).join("\n")}`); return 0; }
     case "uninstall": { const r = installer.uninstall(CD, { id: flags.id }); say(r, `rolled back ${r.rolledBack}\n${r.actions.map((a) => `  ${a.action}: ${a.path}`).join("\n")}`); return 0; }
     case "benchmark": { const r = benchmark(path, profile, { queries: String(flags.queries ?? "").split(";").filter(Boolean) }); say(r); return 0; }
-    case "separation-report": { const r = separationReport(path); if (flags.out) atomicWrite(resolve(flags.out), r.markdown); say({ mixed: r.mixed.isMixed, rows: r.rows }, r.markdown); return 0; }
+    case "separation-report": { const r = separationReport(path); if (flags.out) { const dest = resolve(String(flags.out)); const rel = dest.slice(resolve(path).length + 1).split("\\").join("/"); if (!dest.startsWith(resolve(path)) || !rel.startsWith(".project/") || rel.includes("..")) throw new PmError("UNSAFE_OUT", "--out must be a file inside the project's .project/ folder"); safeJoin(resolve(path), rel); atomicWrite(dest, r.markdown); } say({ mixed: r.mixed.isMixed, rows: r.rows }, r.markdown); return 0; }
     default: console.log(USAGE); return cmd ? 1 : 0;
   }
 }

@@ -58,3 +58,7 @@ Pipeline: `discover/inventory` (read-only) -> `plan` (pure, lists blockers/warni
 - Byte counts are not token counts. Real token impact needs `/context` before and after.
 - Native Claude Artifact content is not readable from the filesystem; migration maps repository snapshots only and lists Artifact updates as pending.
 - Not exercised: a real Windows machine, real projects, Claude Code loading the migrated layout in a live session.
+
+## Trust boundary (added after review)
+
+Everything inside a project, including `.project/` state, plan, journal and index files, is untrusted input because a cloned repository can ship it. Paths are confined to the project and to an allow-list before any read, write or delete; migration ids are validated; applying re-derives the plan under the lock. See [review-2026-12-09.md](review-2026-12-09.md) for findings and open items.

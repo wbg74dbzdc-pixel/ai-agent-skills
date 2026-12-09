@@ -6,7 +6,10 @@
   "legacyDir": ".project/legacy",
   "migrationDir": ".project/migration",
   "indexFile": ".project/knowledge/index.json",
-  "instructionBudget": { "claudeMdMaxLines": 60, "safeguardLinesWarnAbove": 80 },
+  "instructionBudget": {
+    "claudeMdMaxLines": 60,
+    "safeguardLinesWarnAbove": 80
+  },
   "safeguardHeading": "safeguard|never|must not|do not|forbidden|prohibit|authori[sz]|boundar|permission|release gate|release|security|secret|credential|production|approval|constraint|safety|guardrail|non-negotiable|precedence|authority",
-  "safeguardLine": "\\b(never|must not|must never|do not|don't|forbidden|prohibited|not permitted|only with (?:explicit )?(?:approval|authori[sz]ation)|requires? (?:explicit )?(?:approval|authori[sz]ation)|without (?:explicit )?(?:approval|authori[sz]ation))\\b"
+  "safeguardLine": "\\b(never|must not|must never|mustn't|do not|don't|doesn't|shall not|should not|shouldn't|cannot|can't|won't|forbidden|prohibited|not permitted|not allowed|no direct|read-only|always (?:ask|get|confirm|check|require|obtain)|ask [A-Za-z]+ (?:before|first)|only (?:with|the|an?|after|when|if|by)\\b|avoid|requires?|without)\\b|\\bn't\\b"
 }

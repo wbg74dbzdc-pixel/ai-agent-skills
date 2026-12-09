@@ -1,9 +1,9 @@
 {
   "generatedFrom": "synthetic fixture (15 instruction sections, 400 source files, 25 docs); token figures are bytes/4 estimates, not tokenizer counts",
   "wallClockMs": {
-    "plan": 102,
-    "migrateApply": 186,
-    "rerunNoop": 99
+    "plan": 108,
+    "migrateApply": 233,
+    "rerunNoop": 100
   },
   "migrationFilesWritten": 20,
   "alwaysLoadedInstructions": {

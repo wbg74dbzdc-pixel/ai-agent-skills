@@ -1,10 +1,11 @@
 // Plan construction: pure function of the project's current state, the layout profile and explicit authorizations.
 // A plan lists blockers (refuse), warnings (proceed and disclose) and ordered file operations. It writes nothing.
+import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import { classifyPin, loadLedger } from "./standards.mjs";
 import { inspectProject, treeDigest } from "./inventory.mjs";
 import { buildIndex, buildKnowledge, finalizeIndex, indexEntryFromFile } from "./knowledge.mjs";
-import { detectEol, exists, findSecretLike, isFile, readJson, readText, sha256, slugify } from "./util.mjs";
+import { detectEol, exists, findSecretLike, isFile, opBytes, readJson, readSource, readText, sha256, sha256File, slugify } from "./util.mjs";
 import { isAuthorized } from "./authz.mjs";
 
 const MARK = /^<!--\s*pm:managed\b([^>]*)-->/;
@@ -25,6 +26,8 @@ export function renderEssentials(model, profile) {
   return `${out.join("\n")}\n`;
 }
 const renderImport = (profile, target) => `<!-- pm:managed profile=${profile.id} role=import -->\n@${target}\n`;
+const isSymlink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+const sameContent = (full, op) => exists(full) && sha256File(full) === sha256(opBytes(op));
 const withEol = (text, eol) => (eol === "\r\n" ? text.replace(/\r?\n/g, "\r\n") : text);
 
 function managedInfo(root, instr) {
@@ -66,12 +69,12 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
 
   // --- sources -------------------------------------------------------------------------------------------------
   const sourceFiles = instr.filter((f) => f.active && (f.kind === "claude" || f.kind === "agents") && !(alreadyManaged));
-  const sources = sourceFiles.map((f) => ({ path: f.path, text: readText(join(root, f.path)), sha: f.sha, eol: detectEol(readText(join(root, f.path))) }));
+  for (const f of sourceFiles) if (f.encodingProblem) blockers.push({ code: "unsupported-encoding", message: `${f.path} is ${f.encodingProblem}; convert it to UTF-8 first. Nothing is read or copied from it, so no safeguards can be silently lost.` });
+  const sources = sourceFiles.filter((f) => !f.encodingProblem).map((f) => { const r = readSource(join(root, f.path)); return { path: f.path, text: r.text, buffer: r.buffer, sha: f.sha, eol: detectEol(r.text) }; });
   for (const s of sources) {
     const hits = findSecretLike(s.text);
     if (hits.length) blockers.push({ code: "secret-like-content", message: `${s.path} lines ${hits.slice(0, 5).join(", ")} look like credentials. Nothing is copied; remove or relocate them first. (Values are not shown.)` });
   }
-  for (const f of instr) if (f.active && f.kind === "claude") { /* dirty detection below */ }
   const dirtyPaths = new Set(inv.git.dirty?.map((d) => d.path) ?? []);
   for (const f of sourceFiles) if (dirtyPaths.has(f.path)) warnings.push({ code: "dirty-instruction-file", message: `${f.path} has uncommitted changes; it will be checkpointed byte-for-byte and its content migrated.` });
   if ((inv.git.dirty?.length ?? 0) > 0) notes.push(`${inv.git.dirty.length} uncommitted file(s) present; the checkpoint captures them and none are modified except instruction files listed in the plan.`);
@@ -125,7 +128,7 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
   const steps = [];
   const addStep = (name, list) => { if (list.length) steps.push({ name, ops: list }); };
   if (model && !blockers.length) {
-    const legacy = alreadyManaged ? [] : sources.map((s) => ({ op: "create", path: `${profile.legacyDir}/${s.path.replace(/[\\/]/g, "__")}.${s.sha.slice(0, 8)}`, content: s.text, exact: true }));
+    const legacy = alreadyManaged ? [] : sources.map((s) => ({ op: "create", path: `${profile.legacyDir}/${s.path.replace(/[\\/]/g, "__")}.${s.sha.slice(0, 8)}`, content: s.buffer.toString("base64"), encoding: "base64", exact: true }));
     const kn = alreadyManaged ? [] : knowledge.map((k) => ({ op: "create", path: k.path, content: k.content }));
     const extra = inv.knowledgeSources.map((s) => indexEntryFromFile(root, s.path, "source-document"));
     let indexOps = [];
@@ -156,20 +159,21 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
     for (const w of writes) {
       const cur = join(root, w.path);
       const op = exists(cur) ? "modify" : "create";
-      if (op === "modify" && readText(cur) === w.content) continue;
+      if (op === "modify" && sha256File(cur) === sha256(w.content)) continue;
       instrOps.push({ op, path: w.path, content: w.content, managed: true });
     }
     addStep("preserve-originals", legacy);
     addStep("write-knowledge", kn);
-    addStep("write-index", indexOps.filter((o) => !exists(join(root, o.path)) || readText(join(root, o.path)) !== o.content));
+    addStep("write-index", indexOps.filter((o) => !sameContent(join(root, o.path), o)));
     addStep("write-instructions", instrOps);
     for (const s of steps) ops.push(...s.ops);
     // Existing files that would be overwritten by "create" ops belong to someone else unless identical.
+    for (const o of ops) if (isSymlink(join(root, o.path))) blockers.push({ code: "symlink-target", message: `${o.path} is a symbolic link; replacing it would break exact rollback. Replace it with a regular file or migrate the real target manually.` });
     for (const o of ops) if (o.op === "create" && exists(join(root, o.path))) {
-      if (readText(join(root, o.path)) !== o.content) blockers.push({ code: "path-collision", message: `${o.path} already exists with different content; refusing to overwrite.` });
+      if (!sameContent(join(root, o.path), o)) blockers.push({ code: "path-collision", message: `${o.path} already exists with different content; refusing to overwrite.` });
     }
   }
-  const effective = ops.filter((o) => !(o.op === "create" && exists(join(root, o.path)) && readText(join(root, o.path)) === o.content));
+  const effective = ops.filter((o) => !(o.op === "create" && sameContent(join(root, o.path), o)));
   const noop = !blockers.length && effective.length === 0;
   const projected = model ? Buffer.byteLength(renderEssentials(model, profile)) : null;
 
@@ -178,7 +182,7 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
     canApply: !blockers.length, blockers, warnings, notes,
     pins: { found: inv.pins, classification: pinClass, update: pinUpdate },
     inventory: { role: inv.role, git: { isRepo: inv.git.isRepo, branch: inv.git.branch, head: inv.git.head, dirty: inv.git.dirty?.length ?? 0 }, instructions: inv.instructions.map((f) => ({ path: f.path, kind: f.kind, active: f.active, bytes: f.bytes })), alwaysLoadedBytesBefore: inv.alwaysLoadedBytes, alwaysLoadedBytesAfter: projected, staleReferences: inv.staleReferences, mixed: inv.mixed.isMixed, knowledgeSources: inv.knowledgeSources.length },
-    model, steps: steps.map((s) => ({ name: s.name, ops: s.ops })), operations: effective.map((o) => ({ op: o.op, path: o.path, bytes: Buffer.byteLength(o.content) })),
+    model, steps: steps.map((s) => ({ name: s.name, ops: s.ops })), operations: effective.map((o) => ({ op: o.op, path: o.path, bytes: opBytes(o).length })),
     _ops: effective, _steps: steps, _modelHash: model ? sha256(JSON.stringify(model)) : null,
   };
 }

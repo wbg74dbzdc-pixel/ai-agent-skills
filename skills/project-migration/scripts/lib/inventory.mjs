@@ -1,7 +1,7 @@
 // Read-only discovery and inventory. Never writes. Distinguishes live configuration from backups and worktrees.
 import { readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { DEFAULT_IGNORE, exists, git, isDir, isFile, normalizeLine, readJson, readText, sha256, sha256File, toPosix, walk } from "./util.mjs";
+import { DEFAULT_IGNORE, exists, git, isDir, isFile, normalizeLine, readJson, readSource, readText, sha256, sha256File, toPosix, walk } from "./util.mjs";
 
 const BACKUP_NAME = /(^|[-_. ])(bak|backup|backups|old|copy|archive|orig|snapshot)([-_. \d]|$)/i;
 const INSTRUCTION_BACKUP_EXT = /\.(bak|orig|old|rej|tmp|swp)$|~$|\.bak-/i;
@@ -55,10 +55,11 @@ function instructionFiles(root) {
   const files = [];
   const push = (rel, kind, active = true, note) => {
     const full = join(root, rel);
-    const text = readText(full);
-    files.push({ path: rel, kind, active, note, bytes: Buffer.byteLength(text), lines: text.split(/\r?\n/).length, sha: sha256(text) });
+    const src = readSource(full);
+    const text = src.text ?? src.buffer.toString("latin1");
+    files.push({ path: rel, kind, active, note, bytes: src.buffer.length, lines: text.split(/\r?\n/).length, sha: src.sha, encodingProblem: src.problem });
   };
-  for (const rel of INSTRUCTION_NAMES) if (isFile(join(root, rel))) push(rel, rel.endsWith("AGENTS.md") ? "agents" : "claude");
+  for (const rel of INSTRUCTION_NAMES) if (isFile(join(root, rel))) push(rel, rel.endsWith("AGENTS.md") ? "agents" : /\.local\.md$/.test(rel) ? "claude-local" : "claude");
   const rulesDir = join(root, ".claude", "rules");
   if (isDir(rulesDir)) for (const rel of walk(rulesDir)) if (rel.endsWith(".md")) push(`.claude/rules/${rel}`, "rule");
   // Backup-looking instruction copies anywhere near the root are recorded as inactive, never as live configuration.

@@ -18,7 +18,7 @@ export function separationReport(root) {
     "# Separation recommendation (read-only; nothing was moved)", "",
     mixed.isMixed ? `Detected ${rows.length} distinct subtree(s) with their own project manifests in one repository.` : "No mixed-project signals found.", "",
     "| Subtree | Types | Files | Bytes | Last commit | README |", "| --- | --- | --- | --- | --- | --- |",
-    ...rows.map((r) => `| ${r.dir} | ${r.types.join(", ")} | ${r.files} | ${r.bytes} | ${r.lastCommit ?? "never"} | ${r.readme ?? "none"} |`),
+    ...rows.map((r) => `| ${String(r.dir).replace(/[\u0000-\u001f\u007f|]/g, "?")} | ${r.types.join(", ")} | ${r.files} | ${r.bytes} | ${r.lastCommit ?? "never"} | ${r.readme ?? "none"} |`),
     ...(mixed.rootTypes.length ? ["", `Root-level manifests also present: ${mixed.rootTypes.join(", ")} — decide which subtree, if any, owns them.`] : []),
     ...(mixed.nestedGit.length ? ["", `Nested repositories: ${mixed.nestedGit.join(", ")} (already separable; keep their history).`] : []),
     "", "## Proposed approach (needs an owner decision before any restructuring)",
