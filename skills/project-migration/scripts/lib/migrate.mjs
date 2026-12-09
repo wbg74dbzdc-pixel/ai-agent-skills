@@ -260,14 +260,33 @@ export function rollbackMigration({ root, profile, claudeDir }) {
   });
 }
 
-export function acceptDrift({ root, profile }) {
+// Accepting drift re-baselines the managed files to whatever is on disk now. That is a decision about specific content,
+// so it is previewed read-only first and applied only with an authorization bound to the exact drift hash shown.
+export function driftPreview({ root, profile }) {
+  const state = readJson(join(migRoot(root, profile), "state.json"));
+  if (!state?.managed) throw new PmError("NOT_MANAGED", "project has no managed files");
+  const changes = [];
+  for (const [p, recorded] of Object.entries(state.managed)) {
+    assertPaths(root, profile, [p]);
+    const f = join(root, p); const now = existsSync(f) ? sha256File(f) : null;
+    if (now !== recorded) changes.push({ path: p, recorded, now });
+  }
+  const driftHash = sha256(JSON.stringify(changes.map((c) => [c.path, c.recorded, c.now]).sort()));
+  return { changes, driftHash };
+}
+
+export function acceptDrift({ root, profile, claudeDir, apply = false }) {
+  const prev = driftPreview({ root, profile });
+  if (!apply) return { applied: false, ...prev, note: prev.changes.length ? "nothing was changed. To accept exactly these edits, the owner authorizes scope accept-drift with --plan-hash set to driftHash, then re-run with --apply." : "no drift to accept" };
+  if (!prev.changes.length) return { applied: false, ...prev, note: "no drift to accept" };
   return withLock(join(migRoot(root, profile), ".lock"), "accept drift", () => {
+    const cur = driftPreview({ root, profile }); // re-read under the lock: the authorization must match what is on disk now
+    if (!isAuthorized(claudeDir, root, "accept-drift", { planHash: cur.driftHash })) throw new PmError("UNAUTHORIZED", `accept-drift needs a live owner authorization (scope accept-drift) bound to drift hash ${cur.driftHash}`);
     const state = readJson(join(migRoot(root, profile), "state.json"));
-    if (!state?.managed) throw new PmError("NOT_MANAGED", "project has no managed files");
-    const managed = {};
-    for (const p of Object.keys(state.managed)) { assertPaths(root, profile, [p]); managed[p] = sha256File(join(root, p)); }
-    writeState(root, profile, { managed, driftAcceptedAt: nowIso() });
-    return { accepted: Object.keys(managed) };
+    const managed = { ...state.managed };
+    for (const c of cur.changes) managed[c.path] = c.now;
+    writeState(root, profile, { managed, driftAcceptedAt: nowIso(), driftAccepted: cur.changes.map((c) => ({ path: c.path, from: c.recorded, to: c.now })) });
+    return { applied: true, ...cur };
   });
 }
 

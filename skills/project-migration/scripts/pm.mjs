@@ -5,12 +5,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PmError, atomicWrite, claudeDir as cfgDir, isDir, nowIso, parseArgs, readJson, readText, safeJoin, writeJson } from "./lib/util.mjs";
+import { PmError, atomicWrite, claudeDir as cfgDir, defaultClaudeDir, requireTrustedRoot, trustedRootsPath, isDir, nowIso, parseArgs, readJson, readText, safeJoin, sha256, writeJson } from "./lib/util.mjs";
 import { discoverRoots, inspectProject } from "./lib/inventory.mjs";
 import { buildPlan, publicPlan } from "./lib/plan.mjs";
-import { acceptDrift, planHash, renderReportMd, resumeMigration, rollbackMigration, runMigration } from "./lib/migrate.mjs";
+import { acceptDrift, driftPreview, planHash, renderReportMd, resumeMigration, rollbackMigration, runMigration } from "./lib/migrate.mjs";
 import * as standards from "./lib/standards.mjs";
 import * as authz from "./lib/authz.mjs";
+import { securityCheck } from "./lib/security.mjs";
 import * as hub from "./lib/hub.mjs";
 import * as installer from "./lib/install.mjs";
 import * as kb from "./lib/knowledge.mjs";
@@ -19,7 +20,7 @@ import { benchmark, separationReport } from "./lib/analysis.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, "..");
 const profile = readJson(join(SKILL, "profiles", "file-first-v1.json"));
-const BOOL = ["allow-partial-scan", "apply", "json", "update-pins", "dry-run", "copy-to-hub", "verbose"];
+const BOOL = ["verify", "allow-partial-scan", "apply", "json", "update-pins", "dry-run", "copy-to-hub", "verbose"];
 
 const USAGE = `project-migration <command> [path] [options]
   discover [--roots a,b] [--hub-repo dir]     list projects, roles, pins, instructions (read-only)
@@ -27,7 +28,7 @@ const USAGE = `project-migration <command> [path] [options]
   plan <path> [--target V] [--update-pins]    show what a migration would do (read-only)
   migrate <path> [--apply] [--target V] [--update-pins] [--verify-cmd "cmd"] [--hub-repo dir --copy-to-hub]
   migrate-all --roots a,b [--jobs N] [--apply] [--target V]
-  resume|rollback|accept-drift <path>         recover or undo an interrupted/finished migration
+  resume|rollback <path>                      recover or undo an interrupted/finished migration
   status [<path>]                             portfolio status, or one project's migration state
   kb search <path> "<terms>" | kb get <path> <id> [--lines a-b]
   sync check|install|rollback [--source dir|url] [--ref sha] [--version V] [--apply]
@@ -35,7 +36,10 @@ const USAGE = `project-migration <command> [path] [options]
   authorizations | revoke <id>
   install [--apply] | uninstall [--id I]      global ~/.claude installation (needs global-install authorization)
   benchmark <path> --queries "a;b;c"          measured context-loading comparison
-  separation-report <path> [--out file]       read-only recommendation for mixed projects
+  separation-report <path> [--out file]       read-only recommendation; --out must be outside the project
+  accept-drift <path> [--apply]               preview edited managed files; apply needs an accept-drift authorization bound to the drift hash
+  security-check                              report whether permission rules protect the ledgers (read-only)
+  authorize|revoke|trust-root                owner-only: need an interactive terminal and typed confirmation
 Common: --claude-dir <dir> (default CLAUDE_CONFIG_DIR or ~/.claude), --json`;
 
 const { flags, positional } = parseArgs(process.argv.slice(2), { booleans: BOOL });
@@ -107,8 +111,18 @@ async function migrateAll() {
   return results.some((r) => r.exit !== 0 && r.exit !== 2) ? 1 : 0;
 }
 
+const AUTHORITY_CMDS = new Set(["resume", "rollback", "install", "uninstall", "authorize", "revoke", "authorizations", "accept-drift"]);
+async function human(summary) {
+  if (!(process.stdin.isTTY && process.stdout.isTTY)) throw new PmError("NEEDS_HUMAN_TERMINAL", "this command changes what the tool is allowed to do, so it only runs from an interactive terminal where the owner can read and confirm it. Run it yourself in your own terminal; an agent cannot do this for you.");
+  const { createInterface } = await import("node:readline/promises");
+  const code = sha256(summary).slice(0, 6);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try { const a = await rl.question(`${summary}\n\nType ${code} to confirm, anything else cancels: `); if (a.trim() !== code) throw new PmError("CANCELLED", "not confirmed; nothing was recorded"); } finally { rl.close(); }
+}
+
 async function main() {
   const path = rest[0] ? resolve(rest[0]) : null;
+  if (AUTHORITY_CMDS.has(cmd) || (cmd === "migrate" && flags.apply) || (cmd === "accept-drift" && flags.apply) || (cmd === "sync" && flags.apply) || (cmd === "sync" && rest[0] === "rollback")) requireTrustedRoot(CD);
   switch (cmd) {
     case "discover": {
       const roots = String(flags.roots ?? rest[0] ?? process.cwd()).split(",").filter(Boolean);
@@ -119,7 +133,7 @@ async function main() {
       return 0;
     }
     case "inventory": { const i = inspectProject(path); say(i); return 0; }
-    case "plan": { const p = planFor(path); say(publicPlan(p), describePlan(p)); return p.canApply ? 0 : 2; }
+    case "plan": { const p = planFor(path); say({ ...publicPlan(p), planHash: p._steps && p.canApply && !p.noop ? planHash(p) : null }, describePlan(p)); return p.canApply ? 0 : 2; }
     case "migrate": {
       const p = planFor(path);
       if (flags.apply && p.canApply && !p.noop && !authz.isAuthorized(CD, path, "layout", { planHash: planHash(p) })) {
@@ -136,7 +150,7 @@ async function main() {
     case "migrate-all": return migrateAll();
     case "resume": { const r = resumeMigration({ root: path, profile, claudeDir: CD }); say({ status: r.status, id: r.id, report: r.report }, `${r.status}: ${r.id}\n${renderReportMd(r.report)}`); return r.status === "complete" ? 0 : 3; }
     case "rollback": { const r = rollbackMigration({ root: path, profile, claudeDir: CD }); say(r, `rolled back ${r.id}; exact restore: ${r.exactRestore}${r.differences.length ? `; differences: ${r.differences.join(", ")}` : ""}`); return r.exactRestore ? 0 : 3; }
-    case "accept-drift": say(acceptDrift({ root: path, profile })); return 0;
+    case "accept-drift": { const r = acceptDrift({ root: path, profile, claudeDir: CD, apply: Boolean(flags.apply) }); say(r, r.changes.length ? `${r.applied ? "accepted" : "NOT applied (preview)"}: ${r.changes.length} edited managed file(s)\n${r.changes.map((c) => `  ${c.path}`).join("\n")}\ndrift hash: ${r.driftHash}\n${r.note ?? ""}` : "no drift"); return 0; }
     case "status": {
       if (path) { const s = readJson(join(path, profile.migrationDir, "state.json")); say(s ?? { status: "not-migrated" }); return 0; }
       const rows = hub.portfolio(CD);
@@ -151,13 +165,27 @@ async function main() {
       return r.ok ? 0 : 1;
     }
     case "sync": return syncCmd(rest[0]);
-    case "authorize": { if (flags["ttl-days"] !== undefined) { const t = Number(flags["ttl-days"]); if (!Number.isFinite(t) || t <= 0 || t > 90) throw new PmError("BAD_TTL", "--ttl-days must be between 1 and 90"); } const e = authz.grant(CD, { target: flags.target, scope: flags.scope, by: flags.by, note: flags.note, planHash: flags["plan-hash"] ?? null, ttlDays: flags["ttl-days"] ? Number(flags["ttl-days"]) : undefined }); say(e, `recorded ${e.scope} for ${e.target} (${e.id})`); return 0; }
+    case "authorize": {
+      if (flags["ttl-days"] !== undefined) { const t = Number(flags["ttl-days"]); if (!Number.isFinite(t) || t <= 0 || t > 90) throw new PmError("BAD_TTL", "--ttl-days must be between 1 and 90"); }
+      await human(`AUTHORIZE scope=${flags.scope} target=${flags.target} plan/drift hash=${flags["plan-hash"] ?? "(none)"}\nby: ${flags.by}\nledger: ${CD}`);
+      const e = authz.grant(CD, { target: flags.target, scope: flags.scope, by: flags.by, note: flags.note, planHash: flags["plan-hash"] ?? null, ttlDays: flags["ttl-days"] ? Number(flags["ttl-days"]) : undefined }); say(e, `recorded ${e.scope} for ${e.target} (${e.id})`); return 0;
+    }
+    case "trust-root": { const dir = resolve(String(flags.dir ?? "")); await human(`TRUST ${dir} as an authority root (it will be allowed to hold the authorization ledger)`); const cur = readJson(trustedRootsPath(), { roots: [] }); if (!cur.roots.includes(dir)) cur.roots.push(dir); writeJson(trustedRootsPath(), cur); say({ trusted: dir }, `trusted ${dir}`); return 0; }
+    case "security-check": { const r = securityCheck(CD); say(r, `${r.findings.map((f) => `${f.ok ? "ok  " : "GAP "} ${f.name}: ${f.detail}`).join("\n")}\n${r.ok ? "controls present" : "controls missing: see docs/project-migration/security.md for the recommended deny rules"}`); return r.ok ? 0 : 2; }
     case "authorizations": { if (flags.verify) { const v = authz.verifyChain(CD); say(v, v.ok ? "ledger integrity: OK" : `ledger integrity: FAILED\n${v.problems.join("\n")}`); return v.ok ? 0 : 2; } const l = authz.load(CD); say(l, l.entries.map((e) => `${e.id} ${e.scope} ${e.target} by:${e.by}${e.revokes ? ` revokes:${e.revokes}` : ""}${e.expiresAt ? ` expires:${e.expiresAt.slice(0, 10)}` : ""}${e.planHash ? " plan-bound" : ""}`).join("\n") || "none"); return 0; }
-    case "revoke": say(authz.revoke(CD, rest[0])); return 0;
+    case "revoke": { await human(`REVOKE authorization ${rest[0]} in ${CD}`); say(authz.revoke(CD, rest[0])); return 0; }
     case "install": { const r = installer.applyInstall(CD, { apply: Boolean(flags.apply) }); say(r, `${r.applied ? "installed" : "dry-run (nothing written)"}: ${r.operations.length} file operation(s); settings.json untouched${r.installId ? `; rollback id ${r.installId}` : ""}\n${r.operations.map((o) => `  ${o.op} ${o.path}`).join("\n")}`); return 0; }
     case "uninstall": { const r = installer.uninstall(CD, { id: flags.id }); say(r, `rolled back ${r.rolledBack}\n${r.actions.map((a) => `  ${a.action}: ${a.path}`).join("\n")}`); return 0; }
     case "benchmark": { const r = benchmark(path, profile, { queries: String(flags.queries ?? "").split(";").filter(Boolean) }); say(r); return 0; }
-    case "separation-report": { const r = separationReport(path); if (flags.out) { const dest = resolve(String(flags.out)); const rel = relative(resolve(path), dest).split("\\").join("/"); if (rel.startsWith("..") || isAbsolute(rel) || !rel.startsWith(".project/") || rel.split("/").includes("..")) throw new PmError("UNSAFE_OUT", "--out must be a file inside the project's .project/ folder"); safeJoin(resolve(path), rel); atomicWrite(dest, r.markdown); } say({ mixed: r.mixed.isMixed, rows: r.rows }, r.markdown); return 0; }
+    case "separation-report": {
+      const r = separationReport(path);
+      if (flags.out) { // never inside the project (or its git data): reports about a project must not change it
+        const dest = resolve(String(flags.out)); const rel = relative(resolve(path), dest);
+        if (!(rel.startsWith("..") || isAbsolute(rel)) ) throw new PmError("UNSAFE_OUT", "--out must be a file OUTSIDE the project being inspected; this command never writes into it");
+        atomicWrite(dest, r.markdown);
+      }
+      say({ mixed: r.mixed.isMixed, rows: r.rows }, r.markdown); return 0;
+    }
     default: console.log(USAGE); return cmd ? 1 : 0;
   }
 }

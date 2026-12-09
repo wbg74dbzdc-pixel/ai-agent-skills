@@ -9,9 +9,11 @@ import { PmError, nowIso, randomId, readJson, writeJson } from "./util.mjs";
 import { withLock } from "./lock.mjs";
 
 export const authzPath = (claudeDir) => join(claudeDir, "state", "authorizations.json");
+const headPath = (claudeDir) => join(claudeDir, "state", "authorizations.head.json");
 export const load = (claudeDir) => readJson(authzPath(claudeDir), { schema: 2, entries: [] });
 
-const SCOPES = /^(layout|global-install|pin:\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
+const PLAN_BOUND = new Set(["layout", "accept-drift"]);
+const SCOPES = /^(layout|accept-drift|global-install|pin:\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
 const DEFAULT_TTL_DAYS = 30;
 
 // Canonical project identity: real path (links and short names resolved), case-folded on Windows.
@@ -31,14 +33,20 @@ export function verifyChain(claudeDir) {
     if (e.entrySha !== seal(e)) problems.push(`${e.id}: contents do not match their seal (edited after being recorded)`);
     prev = e.entrySha;
   }
+  // A separate head record makes silent truncation of the newest entries (e.g. dropping a revocation) detectable.
+  const entries = load(claudeDir).entries;
+  const head = readJson(headPath(claudeDir));
+  if (entries.length && !head) problems.push("head record missing (ledger tail cannot be confirmed)");
+  else if (head && (head.count !== entries.length || head.entrySha !== (entries.at(-1)?.entrySha ?? null))) problems.push("head record does not match the ledger (entries were removed or added outside this tool)");
   return { ok: problems.length === 0, problems };
 }
 
-function write(claudeDir, ledger) { ledger.schema = 2; writeJson(authzPath(claudeDir), ledger); }
+function write(claudeDir, ledger) { ledger.schema = 2; writeJson(authzPath(claudeDir), ledger); writeJson(headPath(claudeDir), { count: ledger.entries.length, entrySha: ledger.entries.at(-1)?.entrySha ?? null }); }
 
 export function grant(claudeDir, { target, scope, by, note, planHash = null, ttlDays = DEFAULT_TTL_DAYS }) {
-  if (!SCOPES.test(scope)) throw new PmError("BAD_SCOPE", `scope must be layout, global-install or pin:<version>; got ${scope}`);
+  if (!SCOPES.test(scope)) throw new PmError("BAD_SCOPE", `scope must be layout, accept-drift, global-install or pin:<version>; got ${scope}`);
   if (!by) throw new PmError("BAD_GRANT", "--by is required: cite the owner's instruction (chat date/message or record id)");
+  if (PLAN_BOUND.has(scope) && !/^[0-9a-f]{64}$/.test(planHash ?? "")) throw new PmError("BAD_GRANT", `${scope} authorizations must be bound to the exact plan hash (--plan-hash, 64 hex characters) shown by plan`);
   const t = scope === "global-install" ? "global" : canon(target);
   return withLock(join(claudeDir, "state", "authorizations.lock"), "grant", () => {
     const v = verifyChain(claudeDir);
@@ -76,5 +84,6 @@ export function isAuthorized(claudeDir, target, scope, { planHash = null } = {})
   const revoked = new Set(entries.filter((e) => e.revokes).map((e) => e.revokes));
   const now = Date.now();
   return entries.find((e) => !e.revokes && !revoked.has(e.id) && !e.revoked && e.scope === scope && e.target === t
-    && (!e.expiresAt || Date.parse(e.expiresAt) > now) && (!e.planHash || e.planHash === planHash)) ?? null;
+    && (!e.expiresAt || Date.parse(e.expiresAt) > now)
+    && (PLAN_BOUND.has(scope) ? Boolean(planHash) && e.planHash === planHash : (!e.planHash || e.planHash === planHash))) ?? null;
 }

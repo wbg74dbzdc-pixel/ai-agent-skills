@@ -5,6 +5,7 @@ import {
   chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
   realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export class PmError extends Error {
@@ -149,7 +150,7 @@ export function walk(root, { ignore = DEFAULT_IGNORE, maxDepth = 40, skip = () =
 }
 
 export function git(cwd, args, { env = {}, input } = {}) {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env }, input, maxBuffer: 64 << 20 });
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...env }, input, maxBuffer: 64 << 20 });
   return { ok: r.status === 0, code: r.status, out: (r.stdout || "").trimEnd(), err: (r.stderr || "").trim() };
 }
 
@@ -192,6 +193,18 @@ export function cmpSemver(a, b) {
 export function detectEol(text) { return text.includes("\r\n") ? "\r\n" : "\n"; }
 export const normalizeLine = (l) => l.replace(/\s+/g, " ").trim().toLowerCase();
 
+// The directory that holds the authorization ledger and approved-standards ledger is "authority". The default is the
+// user's own ~/.claude; any other root (--claude-dir, CLAUDE_CONFIG_DIR) must be registered by the owner in a terminal
+// (trust-root) before authority-bearing commands will use it, so an agent cannot simply point the tool at a ledger it wrote.
+export const defaultClaudeDir = () => join(homedir(), ".claude");
+const sameDir = (a, b) => { const n = (x) => { let r = resolve(x); try { if (existsSync(r)) r = realpathSync.native(r); } catch { /* keep */ } return process.platform === "win32" ? r.toLowerCase() : r; }; return n(a) === n(b); };
+export const trustedRootsPath = () => join(defaultClaudeDir(), "state", "trusted-roots.json");
+export function requireTrustedRoot(dir) {
+  if (sameDir(dir, defaultClaudeDir())) return dir;
+  const list = readJson(trustedRootsPath(), { roots: [] }).roots ?? [];
+  if (list.some((r) => sameDir(r, dir))) return dir;
+  throw new PmError("ALT_ROOT_UNTRUSTED", `${dir} is not the default Claude directory (${defaultClaudeDir()}) and has not been registered as a trusted authority root. The owner registers it once from a terminal: pm.mjs trust-root --dir "<dir>"`);
+}
 export function claudeDir(flags = {}) {
   return flags["claude-dir"] || process.env.CLAUDE_CONFIG_DIR || join(process.env.USERPROFILE || process.env.HOME || ".", ".claude");
 }

@@ -150,7 +150,14 @@ test("managed file edited after migration blocks re-migration until reconciled",
   const r = pm(["plan", root, "--claude-dir", home]);
   assert.equal(r.code, 2);
   assert.match(r.out, /managed-drift/);
-  assert.equal(pm(["accept-drift", root, "--json"]).code, 0);
+  const prev = pm(["accept-drift", root, "--json", "--claude-dir", home]);
+  assert.equal(prev.code, 0); assert.equal(prev.json.applied, false); assert.equal(prev.json.changes.length, 1);
+  assert.equal(pm(["plan", root, "--claude-dir", home]).code, 2, "preview changes nothing");
+  const noAuth = pm(["accept-drift", root, "--apply", "--json", "--claude-dir", home]); assert.match(noAuth.out + noAuth.err, /UNAUTHORIZED/);
+  authorize(home, root, "accept-drift", { planHash: "00".repeat(32) });
+  { const x = pm(["accept-drift", root, "--apply", "--json", "--claude-dir", home]); assert.match(x.out + x.err, /UNAUTHORIZED/, "a grant for a different drift hash does not apply"); }
+  authorize(home, root, "accept-drift", { planHash: prev.json.driftHash });
+  assert.equal(pm(["accept-drift", root, "--apply", "--json", "--claude-dir", home]).code, 0);
   assert.equal(pm(["plan", root, "--claude-dir", home]).code, 0);
 });
 

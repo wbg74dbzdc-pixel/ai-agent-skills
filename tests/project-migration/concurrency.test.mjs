@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { PM, claudeHome, gitInit, ordinaryProject, pm, put, tmp } from "./fixtures.mjs";
+import { homeEnvFor, PM, claudeHome, gitInit, ordinaryProject, pm, put, tmp } from "./fixtures.mjs";
 import { authorize, digest, has, state } from "./helpers.mjs";
 
 const run = (args, env = {}) => new Promise((resolve) => {
-  const c = spawn(process.execPath, [PM, ...args], { env: { ...process.env, ...env } });
+  const c = spawn(process.execPath, [PM, ...args], { env: { ...process.env, ...homeEnvFor(args), ...env } });
   let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
   c.on("close", (code) => resolve({ code, out }));
 });

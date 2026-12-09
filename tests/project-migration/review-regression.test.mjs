@@ -4,21 +4,20 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PM, claudeHome, gitInit, ordinaryProject, pm, put, tmp } from "./fixtures.mjs";
-import { authorize, list, migrate, read, state } from "./helpers.mjs";
+import { authorize, full, list, migrate, read, state } from "./helpers.mjs";
 import { buildPlan } from "../../skills/project-migration/scripts/lib/plan.mjs";
 import { runMigration } from "../../skills/project-migration/scripts/lib/migrate.mjs";
 
 const profile = JSON.parse(readFileSync(new URL("../../skills/project-migration/profiles/file-first-v1.json", import.meta.url), "utf8"));
 const migrated = () => { const root = ordinaryProject(); const home = claudeHome(); authorize(home, root); assert.equal(migrate(home, root).code, 0); return { root, home }; };
 
-test("separation-report --out is confined to the project's .project folder", () => {
-  const root = ordinaryProject(); const victim = join(tmp(), "victim.txt"); writeFileSync(victim, "keep");
-  const bad = pm(["separation-report", root, "--out", victim]);
-  assert.notEqual(bad.code, 0);
-  assert.equal(readFileSync(victim, "utf8"), "keep");
-  const ok = pm(["separation-report", root, "--out", join(root, ".project", "sep.md")]);
-  assert.equal(ok.code, 0, ok.err);
-  assert.ok(existsSync(join(root, ".project", "sep.md")));
+test("separation-report never writes into the project: --out must be outside it", () => {
+  const root = ordinaryProject(); const before = full(root);
+  const inside = pm(["separation-report", root, "--out", join(root, ".project", "sep.md")]);
+  assert.notEqual(inside.code, 0); assert.match(inside.out + inside.err, /UNSAFE_OUT/);
+  assert.deepEqual(full(root), before, "project untouched");
+  const dest = join(tmp(), "sep.md"); const ok = pm(["separation-report", root, "--out", dest]);
+  assert.equal(ok.code, 0, ok.err); assert.ok(existsSync(dest)); assert.deepEqual(full(root), before);
 });
 
 test("kb get refuses index paths that leave the project", () => {
@@ -102,6 +101,7 @@ test("rolling back a second migration keeps the first in force; a second rollbac
   const original = read(root, "CLAUDE.md");
   assert.equal(migrate(home, root).code, 0);
   put(root, "docs/extra-notes.md", "# Extra notes\n\nSomething new.\n");
+  authorize(home, root); // a different plan needs its own plan-bound authorization
   const second = migrate(home, root);
   assert.equal(second.json?.status, "complete", second.out + second.err);
   const rb1 = pm(["rollback", root, "--claude-dir", home, "--json"]);

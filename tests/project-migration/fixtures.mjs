@@ -22,8 +22,14 @@ export function sh(cwd, cmd, args, env = {}) {
 export const gitInit = (root) => { sh(root, "git", ["init", "-q", "-b", "main"]); sh(root, "git", ["add", "-A"]); sh(root, "git", ["commit", "-q", "-m", "init"]); };
 
 // pm CLI runner: returns parsed JSON when possible.
+// A --claude-dir named .claude is treated as the default root of a fake home, exactly as for a real user.
+export function homeEnvFor(args) {
+  const i = args.indexOf("--claude-dir"); const cd = i >= 0 ? args[i + 1] : null;
+  return cd && /[\\/]\.claude$/.test(cd) ? { HOME: dirname(cd), USERPROFILE: dirname(cd) } : {};
+}
 export function pm(args, { env = {}, cwd } = {}) {
-  const r = spawnSync(process.execPath, [PM, ...args], { encoding: "utf8", env: { ...process.env, ...env }, cwd });
+  const homeEnv = homeEnvFor(args);
+  const r = spawnSync(process.execPath, [PM, ...args], { encoding: "utf8", env: { ...process.env, ...homeEnv, ...env }, cwd });
   let json = null;
   const text = r.stdout || "";
   try { json = JSON.parse(text.slice(text.indexOf("{"))); } catch { /* not json */ }
@@ -81,7 +87,8 @@ export function standardsRepo(root = tmp("standards-"), { version = "4.0.0", sta
 }
 
 export function claudeHome() {
-  const dir = tmp("claudehome-");
+  const dir = join(tmp("claudehome-"), ".claude"); // lives at <fake home>/.claude so it is the default authority root for that fake home
+  mkdirSync(dir, { recursive: true });
   put(dir, "settings.json", JSON.stringify({ permissions: { allow: ["Bash(git status)"], deny: ["Read(./.env)"] }, model: "x" }, null, 2));
   put(dir, "CLAUDE.md", "# My global notes\n\nBe concise.\n");
   return dir;

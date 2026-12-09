@@ -70,7 +70,7 @@ test("outdated pin: layout migrates, pin stays; pin update needs its own authori
   let p = pm(["plan", root, "--target", "4.0.0", "--json", "--claude-dir", home]);
   assert.ok(p.json.warnings.some((w) => w.code === "outdated-pin"));
   assert.equal(p.json.pins.classification[0].status, "outdated-compatible");
-  authorize(home, root);
+  authorize(home, root, "layout", { extra: ["--target", "4.0.0"] });
   let r = migrate(home, root, ["--target", "4.0.0"]);
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(read(root, "CLAUDE.md"), /Constitution version `1\.5\.0`/);
@@ -79,6 +79,7 @@ test("outdated pin: layout migrates, pin stays; pin update needs its own authori
   assert.equal(p.code, 2); assert.ok(p.json.blockers.some((b) => b.code === "unauthorized-upgrade"));
   // with authorization
   authorize(home, root, "pin:4.0.0");
+  authorize(home, root, "layout", { extra: ["--target", "4.0.0", "--update-pins"] });
   r = migrate(home, root, ["--target", "4.0.0", "--update-pins"]);
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(read(root, "CLAUDE.md"), /Constitution version `4\.0\.0`/);

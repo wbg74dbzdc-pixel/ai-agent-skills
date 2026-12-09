@@ -37,35 +37,40 @@ test("lock: a committed hostile lock (future timestamp, foreign host) cannot pin
   assert.equal(withLock(lock, "after", () => "ok"), "ok", "an old foreign-host lock is recoverable despite its claimed timestamp");
 });
 
+const H = "ab".repeat(32);
 test("authorization ledger: forged, edited, expired, revoked and wrong-plan grants authorize nothing", () => {
   const home = claudeHome(); const root = ordinaryProject(); const other = ordinaryProject();
-  const e = authz.grant(home, { target: root, scope: "layout", by: "test", planHash: "abc" });
-  assert.ok(authz.isAuthorized(home, root, "layout", { planHash: "abc" }));
-  assert.equal(authz.isAuthorized(home, root, "layout", { planHash: "different" }), null, "bound to another plan");
-  assert.equal(authz.isAuthorized(home, other, "layout", { planHash: "abc" }), null, "other project");
+  const e = authz.grant(home, { target: root, scope: "layout", by: "test", planHash: H });
+  assert.ok(authz.isAuthorized(home, root, "layout", { planHash: H }));
+  assert.equal(authz.isAuthorized(home, root, "layout", { planHash: "cd".repeat(32) }), null, "bound to another plan");
+  assert.equal(authz.isAuthorized(home, other, "layout", { planHash: H }), null, "other project");
   assert.equal(authz.isAuthorized(home, root, "pin:9.9.9"), null, "other scope");
   const path = authz.authzPath(home); const ledger = JSON.parse(readFileSync(path, "utf8"));
   // edit after the fact (extend expiry) -> seal mismatch
   const edited = structuredClone(ledger); edited.entries[0].expiresAt = "2099-01-01T00:00:00Z"; writeFileSync(path, JSON.stringify(edited));
-  assert.equal(authz.isAuthorized(home, root, "layout", { planHash: "abc" }), null);
-  assert.throws(() => authz.grant(home, { target: root, scope: "layout", by: "x" }), /integrity/);
+  assert.equal(authz.isAuthorized(home, root, "layout", { planHash: H }), null);
+  assert.throws(() => authz.grant(home, { target: root, scope: "layout", by: "x", planHash: H }), /integrity/);
   // forged entry without a valid seal
   const forged = structuredClone(ledger); forged.entries.push({ id: "auth-forged", target: root, scope: "layout", by: "me", at: "2026-01-01", prev: forged.entries[0].entrySha, entrySha: "0".repeat(64) });
   writeFileSync(path, JSON.stringify(forged)); assert.equal(authz.verifyChain(home).ok, false);
   // restore, then revoke and expire
-  writeFileSync(path, JSON.stringify(ledger)); assert.ok(authz.isAuthorized(home, root, "layout", { planHash: "abc" }));
-  authz.revoke(home, e.id); assert.equal(authz.isAuthorized(home, root, "layout", { planHash: "abc" }), null);
-  authz.grant(home, { target: root, scope: "layout", by: "t", ttlDays: -1 }); assert.equal(authz.isAuthorized(home, root, "layout"), null, "expired");
+  writeFileSync(path, JSON.stringify(ledger)); assert.ok(authz.isAuthorized(home, root, "layout", { planHash: H }));
+  authz.revoke(home, e.id); assert.equal(authz.isAuthorized(home, root, "layout", { planHash: H }), null);
+  authz.grant(home, { target: root, scope: "layout", by: "t", ttlDays: -1, planHash: "ef".repeat(32) }); assert.equal(authz.isAuthorized(home, root, "layout", { planHash: "ef".repeat(32) }), null, "expired");
+  // dropping the newest entry (e.g. a revocation) is detected through the separate head record
+  const full = JSON.parse(readFileSync(path, "utf8")); const cut = structuredClone(full); cut.entries.pop(); writeFileSync(path, JSON.stringify(cut));
+  assert.equal(authz.verifyChain(home).ok, false, "tail truncation"); assert.equal(authz.isAuthorized(home, root, "layout", { planHash: H }), null);
+  writeFileSync(path, JSON.stringify(full));
   const cli = pm(["authorizations", "--verify", "--claude-dir", home]); assert.equal(cli.code, 0);
 });
 
-test("migrate --apply needs a grant bound to the exact plan when one was recorded", () => {
+test("migrate --apply needs a grant bound to the exact plan hash (unbound or wrong-hash grants authorize nothing)", () => {
   const root = ordinaryProject(); const home = claudeHome();
-  const plan = pm(["plan", root, "--json", "--claude-dir", home]);
-  pm(["authorize", "--scope", "layout", "--target", root, "--plan-hash", "0".repeat(64), "--by", "test", "--claude-dir", home]);
+  assert.throws(() => authz.grant(home, { target: root, scope: "layout", by: "t" }), /bound to the exact plan hash/);
+  authz.grant(home, { target: root, scope: "layout", by: "test", planHash: "0".repeat(64) });
   const r = migrate(home, root); assert.equal(r.code, 2); assert.ok(!existsSync(join(root, ".project/knowledge")));
-  const hash = /Plan hash: ([0-9a-f]{64})/.exec(pm(["plan", root, "--claude-dir", home]).out)?.[1]; assert.ok(hash, plan.out);
-  pm(["authorize", "--scope", "layout", "--target", root, "--plan-hash", hash, "--by", "test", "--claude-dir", home]);
+  const hash = pm(["plan", root, "--json", "--claude-dir", home]).json.planHash; assert.match(hash, /^[0-9a-f]{64}$/);
+  authz.grant(home, { target: root, scope: "layout", by: "test", planHash: hash });
   assert.equal(migrate(home, root).code, 0);
 });
 

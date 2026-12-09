@@ -55,7 +55,7 @@ export function buildPlan({ root, claudeDir, profile, target = null, options = {
   const excluded = (config.excluded ?? []).find((e) => basename(root).toLowerCase().includes(String(e.match).toLowerCase()) || inv.registry?.id === e.match);
   if (excluded) blockers.push({ code: "special-handling", message: `excluded from standard migration: ${excluded.reason}. Use the separation-report workflow.` });
   if (inv.mixed.isMixed) blockers.push({ code: "mixed-project", message: `mixed project detected (${inv.mixed.subtrees.map((s) => `${s.dir}:${s.types.join("+")}`).join(", ") || "nested repositories"}). Run \`separation-report\` and obtain an owner decision before restructuring.` });
-  if (state && ["checkpointing", "applying", "verifying"].includes(state.status)) blockers.push({ code: "interrupted-migration", message: `migration ${state.id} is ${state.status}. Run resume or rollback before anything else.` });
+  if (state && ["checkpointing", "applying", "verifying"].includes(state.status)) blockers.push({ code: "interrupted-migration", message: state.status === "applying" ? `migration ${state.id} was interrupted while applying. Run resume (needs a live authorization for its recorded plan) or rollback before anything else.` : `migration ${state.id} was interrupted while ${state.status}; resume does not apply to this stage. Run rollback to return to the checkpoint, then re-plan.` });
   if (state?.status === "verify-failed") blockers.push({ code: "verification-failed", message: `migration ${state.id} failed verification. Review its report, then rollback or fix.` });
 
   const instr = inv.instructions;
