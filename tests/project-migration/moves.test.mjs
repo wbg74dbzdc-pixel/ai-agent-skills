@@ -223,3 +223,8 @@ test("Candidate 2 safeguard markers: balanced blocks outside the move stay byte-
   assert.ok(bad("<!-- pm:safeguard id=OBL-A1-001 -->\n<!-- pm:safeguard id=OBL-A1-002 -->\nx\n<!-- /pm:safeguard -->\n<!-- /pm:safeguard -->\n"), "nested");
   assert.ok(bad("<!-- /pm:safeguard -->\n"), "close without open");
 });
+
+test("legitimate destination names that merely contain an agent word are allowed", () => {
+  const p = project(); p.setMap(MAP([MOVE("## Status log", "docs/conventions-notes.md"), MOVE("## History", "docs/claude-notes.md")]));
+  const r = plan(p); assert.equal(r.code, 0, r.out + r.err);
+});

@@ -83,4 +83,5 @@ test("Candidate 2 contract: schema 2 requires every declared field; obligation d
   const bad = JSON.parse(OBL("OBL-TEST-001")); bad.obligations[0].destination = ["governance/ai-agent-standards/missing.md"];
   assert.notEqual(mk(full, JSON.stringify(bad)).code, 0, "a destination that is not in the published tree blocks");
   assert.notEqual(mk({ ...full, standards_version: "4.1.0-rc.2" }, OBL("OBL-TEST-001")).code, 0, "a prerelease is not installable even when the ledger approves it");
+  assert.notEqual(mk({ ...full, standards_version: "v4.1.0-rc.2" }, OBL("OBL-TEST-001")).code, 0, "a leading v does not hide a prerelease");
 });

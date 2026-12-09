@@ -88,7 +88,7 @@ export function validateRevision({ dir, commit, ledger, requireVersion }) {
     const decisions = (manifest.breaking_changes ?? []).filter((b) => b?.requires_owner_decision);
     if (decisions.length) add("breaking-changes-need-owner-decision", true, `${decisions.length} change(s) from ${[...new Set(decisions.map((b) => b.from_version))].join(", ")} need an explicit owner decision; no automatic upgrade`);
   }
-  add("not-prerelease", !/^\d+\.\d+\.\d+-/.test(String(manifest.standards_version)), `standards_version=${manifest.standards_version}; a prerelease is never installable`);
+  add("not-prerelease", !semver(manifest.standards_version)?.pre, `standards_version=${manifest.standards_version}; a prerelease is never installable`);
   if (manifest.obligations_file) {
     const ob = (() => { try { return JSON.parse(readAtCommit(dir, commit, manifest.obligations_file) ?? ""); } catch { return null; } })();
     const problems = ob ? validateObligations(ob, files) : ["obligations file missing or not valid JSON"];
@@ -122,7 +122,7 @@ export function validateObligations(ob, files = null) {
 export function resolvePin({ claudeDir, pin }) {
   if (!pin?.version) return { status: "unpinned", detail: "no standards pin found; affected adoption is blocked, unrelated safe work is not" };
   if (pin.commit != null && !/^[0-9a-f]{40}$/.test(pin.commit)) return { status: "unparseable", version: pin.version, commit: pin.commit, detail: "the pin's commit must be exactly 40 lowercase hexadecimal characters; short or uppercase forms are not trusted" };
-  if (/^\d+\.\d+\.\d+-/.test(pin.version)) return { status: "unapproved", version: pin.version, commit: pin.commit ?? null, detail: "prerelease revisions are never adopted" };
+  if (semver(pin.version)?.pre) return { status: "unapproved", version: pin.version, commit: pin.commit ?? null, detail: "prerelease revisions are never adopted" };
   const base = govDir(claudeDir);
   const exact = /^[0-9a-f]{40}$/.test(pin.commit ?? "");
   const all = existsSync(base) ? readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(base, d.name, "REVISION.json"))).map((d) => d.name) : [];

@@ -115,7 +115,7 @@ async function main() {
     case "resolve": {
       const inv = inspectProject(path); const pin = inv.pins.find((x) => x.kind === "pin-comment") ?? inv.pins.find((x) => x.version) ?? null;
       const active = inv.pins.filter((x) => x.kind === "pin-comment");
-      const conflict = new Set(active.map((x) => `${x.file}|${x.version}|${x.commit ?? ""}`)).size > 1 ? { status: "ambiguous", detail: `${active.length} active pins found (${active.map((x) => `${x.file}:${x.line}`).join(", ")}); keep exactly one per entrypoint` } : null;
+      const conflict = new Set(active.map((x) => `${x.version}|${x.commit ?? ""}`)).size > 1 ? { status: "ambiguous", detail: `${active.length} active pins found (${active.map((x) => `${x.file}:${x.line}`).join(", ")}); keep exactly one per entrypoint` } : null;
       const r = { project: path, pin: pin ? { version: pin.version, commit: pin.commit, file: pin.file, line: pin.line } : null, ...(conflict ?? standards.resolvePin({ claudeDir: CD, pin })) };
       if (flags.procedure && r.status === "resolved") { const name = String(flags.procedure); if (!/^[a-z][a-z-]{1,40}$/.test(name)) throw new PmError("BAD_PROCEDURE", "procedure name must be lowercase letters and hyphens"); const f = join(r.root, "procedures", `${name}.md`); r.procedure = existsSync(f) ? f : null; }
       say(r, `${r.status}${r.root ? ` -> ${r.root}` : ""}\n${r.detail ?? r.note ?? ""}${r.procedure !== undefined ? `\nprocedure: ${r.procedure ?? "NOT FOUND in this revision (blocks the affected action)"}` : ""}`);

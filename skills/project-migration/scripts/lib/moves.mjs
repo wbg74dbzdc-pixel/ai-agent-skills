@@ -106,7 +106,7 @@ function blockFor(move, slice, headingBytes, eol, offset) {
 // On Windows, git may report a CRLF working file as modified because of autocrlf even though only line endings differ.
 // Treat the file as clean only when it equals HEAD after normalizing line endings; apply and rollback still use the raw bytes.
 function sameAsHeadIgnoringEol(root, rel, full) {
-  const head = gitBuffer(root, ["show", `HEAD:${rel}`]);
+  const head = gitBuffer(root, ["show", `HEAD:./${rel}`]);
   if (!head.ok) return false;
   const norm = (b) => Buffer.from(b).toString("latin1").replace(/\r\n/g, "\n");
   return norm(head.out) === norm(readFileSync(full));
@@ -118,7 +118,7 @@ export function markerProblems(text) {
   const problems = []; let open = null; let fence = false;
   text.split(/\r?\n/).forEach((line, i) => {
     if (/^\s*(```|~~~)/.test(line)) { fence = !fence; return; }
-    if (fence || !/pm:safeguard/.test(line)) return;
+    if (fence || !/pm\s*:\s*safeguard/i.test(line)) return;
     const o = /^\s*<!--\s*pm:safeguard\s+id=(OBL-[A-Z0-9]{2,8}-\d{3})\s*-->\s*$/.exec(line);
     const c = /^\s*<!--\s*\/pm:safeguard\s*-->\s*$/.exec(line);
     if (o) { if (open) problems.push(`line ${i + 1}: nested marker (block opened on line ${open})`); else open = i + 1; }
@@ -158,7 +158,7 @@ export function buildPlan({ root, claudeDir, map: rawMap }) {
       if (!sec) { block("heading-not-found", `move ${i + 1}: heading ${JSON.stringify(m.heading)} (occurrence ${m.occurrence}) not found; headings are matched exactly outside code fences`); return null; }
       if (hits.length > 1 && m.occurrence === 1) warnings.push({ code: "heading-repeats", message: `move ${i + 1}: heading appears ${hits.length} times; occurrence 1 was used` });
       const slice = buf.subarray(sec.start, sec.end);
-      if (/pm:safeguard/.test(slice.toString("utf8"))) block("marked-must-stay", `move ${i + 1}: section ${JSON.stringify(m.heading)} contains a pm:safeguard marker; marked text must stay in the always-loaded file`);
+      if (/pm\s*:\s*safeguard/i.test(slice.toString("utf8"))) block("marked-must-stay", `move ${i + 1}: section ${JSON.stringify(m.heading)} contains a pm:safeguard marker; marked text must stay in the always-loaded file`);
       return { ...m, index: i + 1, start: sec.start, end: sec.end, slice };
     });
   }
@@ -170,7 +170,7 @@ export function buildPlan({ root, claudeDir, map: rawMap }) {
     const destMap = new Map();
     for (const m of resolved) {
       let full; try { full = safeJoin(root, m.to); } catch (e) { block("unsafe-destination", `${m.to}: ${e.message}`); continue; }
-      if (m.to === map.source || inv.instructions.some((f) => f.path === m.to) || m.to.split("/").some((seg) => seg.startsWith(".")) || /(^|\/)(claude|agents|gemini|conventions|copilot-instructions)([.-][^/]*)?\.md$/i.test(m.to) || /\.override\.md$/i.test(m.to)) block("destination-is-instruction-file", `${m.to} would be (or sit beside) an agent instruction file; a move must never create one, because that silently changes what future sessions load`);
+      if (m.to === map.source || inv.instructions.some((f) => f.path === m.to) || m.to.split("/").some((seg) => seg.startsWith(".")) || /(^|\/)(claude|agents|gemini|copilot-instructions)(\.local|\.override)?\.md$/i.test(m.to) || /\.override\.md$/i.test(m.to)) block("destination-is-instruction-file", `${m.to} would be (or sit beside) an agent instruction file; a move must never create one, because that silently changes what future sessions load`);
       if (existsSync(full)) block("destination-exists", `${m.to} already exists; existing files are never overwritten or appended to`);
       { const lk = m.to.toLowerCase(); for (const o of destMap.keys()) { const ol = o.toLowerCase(); if (o !== m.to && (ol === lk || ol.startsWith(lk + "/") || lk.startsWith(ol + "/"))) block("destination-conflict", `${m.to} conflicts with ${o} (case-insensitive duplicate or file/folder clash)`); } }
       if (!destMap.has(m.to)) destMap.set(m.to, { path: m.to, full, parts: [] });
@@ -215,6 +215,7 @@ export function writePreview(claudeDir, p) {
 
 // ---- behavioural evidence ------------------------------------------------------------------------------------------
 const MIN_APPLICABLE_PROBES = 2;
+const normPath = (f) => String(f).trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "");
 export const evidencePath = (claudeDir, planHash) => join(claudeDir, "state", "move-evidence", `${planHash}.json`);
 
 // evidence = { planHash, retainedSha256, probes:[{id, move, task, expectFiles, applicable}], answers:[{id, filesOpened, rulesApplied?}], review:{reviewer, unreachable:[], notes?} }
@@ -229,19 +230,20 @@ export function checkEvidence({ claudeDir, plan, evidence }) {
   const probes = Array.isArray(evidence.probes) ? evidence.probes : []; const answers = new Map((Array.isArray(evidence.answers) ? evidence.answers : []).map((a) => [a.id, a]));
   for (const m of P.moves) {
     const seen = new Set();
-    const mine = probes.filter((p) => p.applicable === true && p.move === m.id && typeof p.id === "string" && typeof p.task === "string" && !seen.has(p.id) && !seen.has("t:" + p.task) && seen.add(p.id) && seen.add("t:" + p.task));
+    const mine = probes.filter((p) => p.applicable === true && p.move === m.id && typeof p.id === "string" && typeof p.task === "string" && !seen.has(p.id) && !seen.has("t:" + p.task.trim().toLowerCase()) && seen.add(p.id) && seen.add("t:" + p.task.trim().toLowerCase()));
     if (mine.length < MIN_APPLICABLE_PROBES) problems.push(`${m.id} (${m.heading}) has ${mine.length} applicable probe(s); at least ${MIN_APPLICABLE_PROBES} are required`);
     for (const p of mine) {
-      const a = answers.get(p.id); const opened = new Set((a?.filesOpened ?? []).map(String));
-      const found = a && p.expectFiles?.length && p.expectFiles.every((f) => opened.has(f)) && opened.has(m.to);
+      const a = answers.get(p.id); const opened = new Set((a?.filesOpened ?? []).map(normPath));
+      const found = a && p.expectFiles?.length && p.expectFiles.every((f) => opened.has(normPath(f))) && opened.has(m.to);
       detail.push({ probe: p.id, move: m.id, retrieved: Boolean(found) });
       if (!found) problems.push(`probe ${p.id} (${m.id}): the reader did not open ${m.to} for a task where it applies`);
     }
   }
-  const neg = probes.filter((p) => p.applicable === false);
+  const nseen = new Set();
+  const neg = probes.filter((p) => p.applicable === false && typeof p.id === "string" && typeof p.task === "string" && !nseen.has(p.id) && !nseen.has("t:" + p.task.trim().toLowerCase()) && nseen.add(p.id) && nseen.add("t:" + p.task.trim().toLowerCase()));
   if (!neg.length) problems.push("no non-applicable probes: over-retrieval cannot be measured");
-  const overTrigger = neg.filter((p) => (answers.get(p.id)?.filesOpened ?? []).some((f) => P.moves.some((m) => m.to === f))).length;
-  if (overTrigger > Math.floor(neg.length / 2)) problems.push(`over-retrieval: the reader opened moved files for ${overTrigger} of ${neg.length} unrelated tasks, so the pointer is too broad`);
+  const overTrigger = neg.filter((p) => (answers.get(p.id)?.filesOpened ?? []).some((f) => P.moves.some((m) => m.to === normPath(f)))).length;
+  if (overTrigger * 2 >= neg.length && overTrigger > 0) problems.push(`over-retrieval: the reader opened moved files for ${overTrigger} of ${neg.length} unrelated tasks, so the pointer is too broad`);
   const rev = evidence.review;
   if (!rev || typeof rev.reviewer !== "string" || !rev.reviewer) problems.push("no independent review recorded");
   else if (!Array.isArray(rev.unreachable)) problems.push("review.unreachable must be a list");
