@@ -1,0 +1,109 @@
+{
+  "generatedFrom": "synthetic fixture (15 instruction sections, 400 source files, 25 docs); token figures are bytes/4 estimates, not tokenizer counts",
+  "wallClockMs": {
+    "plan": 102,
+    "migrateApply": 186,
+    "rerunNoop": 99
+  },
+  "migrationFilesWritten": 20,
+  "alwaysLoadedInstructions": {
+    "beforeBytes": 52501,
+    "afterBytes": 4491,
+    "beforeTokensEst": 13125,
+    "afterTokensEst": 1123
+  },
+  "perTaskRetrieval": [
+    {
+      "task": "save format",
+      "toolCalls": 2,
+      "searchOutputBytes": 414,
+      "sectionBytes": 3793,
+      "totalBytes": 4207,
+      "baselineFullReadBytes": 52501,
+      "baselineToolCalls": 1,
+      "topHit": "K-claude-save-format"
+    },
+    {
+      "task": "audio",
+      "toolCalls": 2,
+      "searchOutputBytes": 375,
+      "sectionBytes": 3415,
+      "totalBytes": 3790,
+      "baselineFullReadBytes": 52501,
+      "baselineToolCalls": 1,
+      "topHit": "K-claude-audio"
+    },
+    {
+      "task": "modding api",
+      "toolCalls": 2,
+      "searchOutputBytes": 414,
+      "sectionBytes": 3793,
+      "totalBytes": 4207,
+      "baselineFullReadBytes": 52501,
+      "baselineToolCalls": 1,
+      "topHit": "K-claude-modding-api"
+    },
+    {
+      "task": "release process",
+      "toolCalls": 2,
+      "searchOutputBytes": 713,
+      "sectionBytes": 4067,
+      "totalBytes": 4780,
+      "baselineFullReadBytes": 52501,
+      "baselineToolCalls": 1,
+      "topHit": "K-claude-release-process"
+    },
+    {
+      "task": "persistence",
+      "toolCalls": 2,
+      "searchOutputBytes": 411,
+      "sectionBytes": 3792,
+      "totalBytes": 4203,
+      "baselineFullReadBytes": 52501,
+      "baselineToolCalls": 1,
+      "topHit": "K-claude-persistence"
+    }
+  ],
+  "perTaskSummary": {
+    "medianBytes": 4207,
+    "baselineBytes": 52501
+  },
+  "skillContextCost": {
+    "alwaysLoadedListingBytes": 349,
+    "invokedSkillMdBytes": 3484,
+    "onDemandReferences": {
+      "hub-integration.md": 1090,
+      "install.md": 653,
+      "layout-profile.md": 950,
+      "procedure.md": 1880,
+      "recovery.md": 1136,
+      "standards-sync.md": 1353
+    }
+  },
+  "globalClaudeMdBlockBytes": 557,
+  "heavySafeguardVariant": {
+    "method": "bytes of instruction/knowledge text a session would load; token figures are bytes/4 estimates, not model-tokenizer counts",
+    "alwaysLoaded": {
+      "beforeBytes": 24064,
+      "afterBytes": 11273,
+      "beforeTokensEst": 6016,
+      "afterTokensEst": 2818
+    },
+    "queries": [
+      {
+        "query": "audio",
+        "hits": 1,
+        "bytesRetrieved": 1716,
+        "bytesFullRead": 24064,
+        "reductionVsFullRead": 92.9
+      },
+      {
+        "query": "persistence",
+        "hits": 1,
+        "bytesRetrieved": 1913,
+        "bytesFullRead": 24064,
+        "reductionVsFullRead": 92.1
+      }
+    ]
+  }
+}
