@@ -1,0 +1,12 @@
+{
+  "id": "file-first-v1",
+  "status": "engineering-layout-proposal",
+  "note": "Layout only. It carries no governance policy. Final directory names and sections must be reconciled with the finalized v4.1 standards before adoption; see docs/project-migration/v4.1-compatibility.md.",
+  "knowledgeDir": ".project/knowledge",
+  "legacyDir": ".project/legacy",
+  "migrationDir": ".project/migration",
+  "indexFile": ".project/knowledge/index.json",
+  "instructionBudget": { "claudeMdMaxLines": 60, "safeguardLinesWarnAbove": 80 },
+  "safeguardHeading": "safeguard|never|must not|do not|forbidden|prohibit|authori[sz]|boundar|permission|release gate|release|security|secret|credential|production|approval|constraint|safety|guardrail|non-negotiable|precedence|authority",
+  "safeguardLine": "\\b(never|must not|must never|do not|don't|forbidden|prohibited|not permitted|only with (?:explicit )?(?:approval|authori[sz]ation)|requires? (?:explicit )?(?:approval|authori[sz]ation)|without (?:explicit )?(?:approval|authori[sz]ation))\\b"
+}

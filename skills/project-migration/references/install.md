@@ -1,0 +1,3 @@
+# Global installation
+
+`install` (dry-run by default) copies this skill to `<claude dir>/skills/project-migration/`, seeds `governance/approved-standards.json` if absent, and adds one managed navigation block to `CLAUDE.md` between `<!-- pm:begin -->` and `<!-- pm:end -->`. `settings.json` is never modified and its hash is checked. Applying requires a recorded `global-install` authorization; every changed file is backed up under `backups/install-<id>/`. `uninstall [--id]` reverses the recorded manifest and skips files changed since. Windows: the claude dir is `%USERPROFILE%\.claude` (or `CLAUDE_CONFIG_DIR`); copies are used instead of symlinks.

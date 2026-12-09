@@ -1,0 +1,191 @@
+// Plan construction: pure function of the project's current state, the layout profile and explicit authorizations.
+// A plan lists blockers (refuse), warnings (proceed and disclose) and ordered file operations. It writes nothing.
+import { basename, join } from "node:path";
+import { classifyPin, loadLedger } from "./standards.mjs";
+import { inspectProject, treeDigest } from "./inventory.mjs";
+import { buildIndex, buildKnowledge, finalizeIndex, indexEntryFromFile } from "./knowledge.mjs";
+import { detectEol, exists, findSecretLike, isFile, readJson, readText, sha256, slugify } from "./util.mjs";
+import { isAuthorized } from "./authz.mjs";
+
+const MARK = /^<!--\s*pm:managed\b([^>]*)-->/;
+
+export function renderEssentials(model, profile) {
+  const out = [];
+  out.push(`<!-- pm:managed profile=${profile.id} sources=${model.sourcesSha.slice(0, 12)} -->`);
+  out.push(`# ${model.name}`);
+  out.push("");
+  out.push(`Project knowledge is file-based under \`${profile.knowledgeDir}/\` (index: \`${profile.indexFile}\`). Retrieve only what the task needs: \`kb search "<terms>"\`, then \`kb get <id>\` (project-migration skill). Do not read whole documents unless the task requires it.`);
+  out.push(`Original instruction files are preserved verbatim in \`${profile.legacyDir}/\` for audit and rollback; do not load them routinely.`);
+  out.push("");
+  out.push("## Governance pin");
+  out.push(...(model.pins.length ? model.pins : ["No governance pin recorded."]));
+  out.push("");
+  out.push("## Project safeguards (verbatim from original instructions)");
+  out.push(...(model.safeguards.length ? model.safeguards : ["None identified by pattern; review the legacy copy."]));
+  return `${out.join("\n")}\n`;
+}
+const renderImport = (profile, target) => `<!-- pm:managed profile=${profile.id} role=import -->\n@${target}\n`;
+const withEol = (text, eol) => (eol === "\r\n" ? text.replace(/\r?\n/g, "\r\n") : text);
+
+function managedInfo(root, instr) {
+  const rows = [];
+  for (const f of instr.filter((x) => x.active && (x.kind === "claude" || x.kind === "agents"))) {
+    const m = MARK.exec(readText(join(root, f.path)));
+    rows.push({ path: f.path, managed: Boolean(m), sha: f.sha });
+  }
+  return rows;
+}
+
+export function buildPlan({ root, claudeDir, profile, target = null, options = {}, registryEntry = null }) {
+  const inv = inspectProject(root, { registryEntry });
+  const blockers = [];
+  const warnings = [];
+  const notes = [];
+  const state = readJson(join(root, profile.migrationDir, "state.json"));
+  const modelPath = join(root, profile.migrationDir, "model.json");
+  const existingModel = readJson(modelPath);
+  const ledger = loadLedger(claudeDir);
+  const config = readJson(join(claudeDir, "state", "pm-config.json"), { excluded: [] });
+
+  // --- refusals -----------------------------------------------------------------------------------------------
+  if (inv.role !== "primary") blockers.push({ code: "not-primary-project", message: `role is ${inv.role}: ${inv.roleReasons.join("; ")}. Backups and worktrees are never migrated; migrate the primary checkout.` });
+  const excluded = (config.excluded ?? []).find((e) => basename(root).toLowerCase().includes(String(e.match).toLowerCase()) || inv.registry?.id === e.match);
+  if (excluded) blockers.push({ code: "special-handling", message: `excluded from standard migration: ${excluded.reason}. Use the separation-report workflow.` });
+  if (inv.mixed.isMixed) blockers.push({ code: "mixed-project", message: `mixed project detected (${inv.mixed.subtrees.map((s) => `${s.dir}:${s.types.join("+")}`).join(", ") || "nested repositories"}). Run \`separation-report\` and obtain an owner decision before restructuring.` });
+  if (state && ["checkpointing", "applying", "verifying"].includes(state.status)) blockers.push({ code: "interrupted-migration", message: `migration ${state.id} is ${state.status}. Run resume or rollback before anything else.` });
+  if (state?.status === "verify-failed") blockers.push({ code: "verification-failed", message: `migration ${state.id} failed verification. Review its report, then rollback or fix.` });
+
+  const instr = inv.instructions;
+  const managed = managedInfo(root, instr);
+  const alreadyManaged = managed.length > 0 && managed.every((m) => m.managed);
+  const mixedManaged = managed.some((m) => m.managed) && managed.some((m) => !m.managed);
+  if (mixedManaged) blockers.push({ code: "partially-managed", message: "some instruction files are managed and some are not; resolve manually before continuing." });
+  if (alreadyManaged && state?.managed) {
+    for (const m of managed) if (state.managed[m.path] && state.managed[m.path] !== m.sha) blockers.push({ code: "managed-drift", message: `${m.path} was edited after migration. Reconcile the edit into the knowledge files, then run accept-drift.` });
+  }
+
+  // --- sources -------------------------------------------------------------------------------------------------
+  const sourceFiles = instr.filter((f) => f.active && (f.kind === "claude" || f.kind === "agents") && !(alreadyManaged));
+  const sources = sourceFiles.map((f) => ({ path: f.path, text: readText(join(root, f.path)), sha: f.sha, eol: detectEol(readText(join(root, f.path))) }));
+  for (const s of sources) {
+    const hits = findSecretLike(s.text);
+    if (hits.length) blockers.push({ code: "secret-like-content", message: `${s.path} lines ${hits.slice(0, 5).join(", ")} look like credentials. Nothing is copied; remove or relocate them first. (Values are not shown.)` });
+  }
+  for (const f of instr) if (f.active && f.kind === "claude") { /* dirty detection below */ }
+  const dirtyPaths = new Set(inv.git.dirty?.map((d) => d.path) ?? []);
+  for (const f of sourceFiles) if (dirtyPaths.has(f.path)) warnings.push({ code: "dirty-instruction-file", message: `${f.path} has uncommitted changes; it will be checkpointed byte-for-byte and its content migrated.` });
+  if ((inv.git.dirty?.length ?? 0) > 0) notes.push(`${inv.git.dirty.length} uncommitted file(s) present; the checkpoint captures them and none are modified except instruction files listed in the plan.`);
+  if (inv.duplicates.sharedLines.length) warnings.push({ code: "duplicate-instructions", message: `overlapping instruction lines: ${inv.duplicates.sharedLines.map((d) => `${d.files.join(" & ")} (${d.sharedLines})`).join("; ")}` });
+  if (inv.staleReferences.length) warnings.push({ code: "stale-references", message: `${inv.staleReferences.length} reference(s) to missing files, e.g. ${inv.staleReferences.slice(0, 3).map((r) => `${r.file}:${r.line} -> ${r.ref}`).join("; ")}. They are preserved as written and listed in the report; nothing is invented.` });
+
+  // --- pins ----------------------------------------------------------------------------------------------------
+  if (target && !(ledger.approved ?? []).some((a) => a.version === target)) blockers.push({ code: "unapproved-target", message: `target ${target} is not in the owner's approval ledger; unapproved or draft governance is never adopted.` });
+  const pinVersions = [...new Set(inv.pins.map((p) => p.version).filter(Boolean))];
+  const pinClass = pinVersions.length ? pinVersions.map((v) => ({ version: v, ...classifyPin(v, target, ledger) })) : [{ version: null, ...classifyPin(null, target, ledger) }];
+  if (pinVersions.length > 1) warnings.push({ code: "mixed-pins", message: `multiple pinned versions in one project: ${pinVersions.join(", ")}` });
+  let pinUpdate = null;
+  if (options.updatePins) {
+    if (!target) blockers.push({ code: "no-target", message: "--update-pins needs an approved --target revision." });
+    else if (!isAuthorized(claudeDir, root, `pin:${target}`)) blockers.push({ code: "unauthorized-upgrade", message: `no recorded owner authorization for pin:${target} on this project. Pins stay as they are.` });
+    else if (pinClass.some((p) => p.status === "ahead-of-target" || p.status === "outdated-incompatible" || p.status === "unparseable")) blockers.push({ code: "incompatible-upgrade", message: `pin state not upgradable: ${pinClass.map((p) => `${p.version}:${p.status}`).join(", ")}` });
+    else pinUpdate = { to: target, commit: options.targetCommit ?? null };
+  } else if (pinClass.some((p) => ["outdated-compatible", "outdated-incompatible"].includes(p.status))) {
+    warnings.push({ code: "outdated-pin", message: `governance pin kept: ${pinClass.map((p) => `${p.version} (${p.status})`).join(", ")}. Layout migration does not change governance; adopting ${target ?? "a newer revision"} needs a separate authorization.` });
+  }
+
+  // --- model ---------------------------------------------------------------------------------------------------
+  let model = null;
+  let knowledge = [];
+  let conflicts = [];
+  if (alreadyManaged && existingModel) {
+    model = { ...existingModel, pins: [...existingModel.pins] };
+  } else if (sources.length) {
+    const pinLines = [];
+    for (const p of inv.pins) {
+      const src = sources.find((s) => s.path === p.file);
+      if (src) pinLines.push(src.text.split(/\r?\n/)[p.line - 1]);
+    }
+    const built = buildKnowledge({ sources, profile, pinLines });
+    knowledge = built.knowledge; conflicts = built.conflicts;
+    const h1 = sources.map((s) => /^#\s+(.+)$/m.exec(s.text)?.[1]).find(Boolean);
+    model = { name: h1 ?? basename(root), pins: built.pins, safeguards: built.safeguards, sourcesSha: sha256(sources.map((s) => `${s.path}:${s.sha}`).join("|")), sources: sources.map((s) => ({ path: s.path, sha: s.sha })) };
+    if (conflicts.length) warnings.push({ code: "conflicting-sections", message: `same-named sections differ between files: ${conflicts.map((c) => `"${c.heading}" (${c.files.join(" vs ")})`).join("; ")}. Both versions are preserved; the owner/lead must reconcile.` });
+    if (model.safeguards.length > profile.instructionBudget.safeguardLinesWarnAbove) warnings.push({ code: "large-safeguard-block", message: `${model.safeguards.length} safeguard lines retained in the instruction file (over ${profile.instructionBudget.safeguardLinesWarnAbove}). Safety wins over size; review for consolidation.` });
+  }
+  if (model && pinUpdate && model.pins.some((l) => !l.includes(pinUpdate.to))) {
+    model.pins = model.pins.map((l) => l.replace(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/, pinUpdate.to).replace(/\b[0-9a-f]{40}\b/, pinUpdate.commit ?? "$&"));
+    if (!model.pins.length) model.pins = [`<!-- pm:pin version=${pinUpdate.to} -->`];
+    notes.push("Pin update rewrites the version (and commit when known) on existing pin lines. Blob-id evidence lines from the old adoption are not recomputable and need owner review.");
+    model.sourcesSha = sha256(`${model.sourcesSha}|pin:${pinUpdate.to}`);
+  }
+  if (!model && !blockers.length) notes.push("nothing to migrate: no active instruction files");
+
+  // --- file operations -----------------------------------------------------------------------------------------
+  const ops = [];
+  const steps = [];
+  const addStep = (name, list) => { if (list.length) steps.push({ name, ops: list }); };
+  if (model && !blockers.length) {
+    const legacy = alreadyManaged ? [] : sources.map((s) => ({ op: "create", path: `${profile.legacyDir}/${s.path.replace(/[\\/]/g, "__")}.${s.sha.slice(0, 8)}`, content: s.text, exact: true }));
+    const kn = alreadyManaged ? [] : knowledge.map((k) => ({ op: "create", path: k.path, content: k.content }));
+    const extra = inv.knowledgeSources.map((s) => indexEntryFromFile(root, s.path, "source-document"));
+    let indexOps = [];
+    if (alreadyManaged) {
+      const old = readJson(join(root, profile.indexFile));
+      if (old) {
+        const knowledgeEntries = old.entries.filter((e) => e.kind === "instruction-section");
+        const merged = finalizeIndex([...knowledgeEntries, ...extra], profile.id);
+        indexOps = [{ op: "modify", path: profile.indexFile, content: `${JSON.stringify(merged, null, 2)}\n` }];
+      }
+    } else {
+      indexOps = [{ op: "create", path: profile.indexFile, content: `${JSON.stringify(buildIndex({ knowledge, extraEntries: extra, profileId: profile.id }), null, 2)}\n` }];
+    }
+    const claudeSrc = managed.find((m) => m.path === "CLAUDE.md") ?? sourceFiles.find((f) => f.path === "CLAUDE.md");
+    const agentsSrc = managed.find((m) => m.path === "AGENTS.md") ?? sourceFiles.find((f) => f.path === "AGENTS.md");
+    const altClaude = (alreadyManaged ? managed : sourceFiles).find((f) => f.path === ".claude/CLAUDE.md");
+    const essentials = renderEssentials(model, profile);
+    const writes = [];
+    const eolOf = (p) => sources.find((s) => s.path === p)?.eol ?? (isFile(join(root, p)) ? detectEol(readText(join(root, p))) : "\n");
+    if (agentsSrc) {
+      writes.push({ path: "AGENTS.md", content: withEol(essentials, eolOf("AGENTS.md")) });
+      writes.push({ path: "CLAUDE.md", content: withEol(renderImport(profile, "AGENTS.md"), claudeSrc ? eolOf("CLAUDE.md") : "\n") });
+    } else {
+      writes.push({ path: claudeSrc ? "CLAUDE.md" : altClaude ? ".claude/CLAUDE.md" : "CLAUDE.md", content: withEol(essentials, eolOf(claudeSrc ? "CLAUDE.md" : ".claude/CLAUDE.md")) });
+    }
+    if (altClaude && !(writes.some((w) => w.path === ".claude/CLAUDE.md"))) writes.push({ path: ".claude/CLAUDE.md", content: `<!-- pm:managed profile=${profile.id} role=superseded; content preserved in ${profile.legacyDir}/ and ${profile.knowledgeDir}/ -->\n` });
+    const instrOps = [];
+    for (const w of writes) {
+      const cur = join(root, w.path);
+      const op = exists(cur) ? "modify" : "create";
+      if (op === "modify" && readText(cur) === w.content) continue;
+      instrOps.push({ op, path: w.path, content: w.content, managed: true });
+    }
+    addStep("preserve-originals", legacy);
+    addStep("write-knowledge", kn);
+    addStep("write-index", indexOps.filter((o) => !exists(join(root, o.path)) || readText(join(root, o.path)) !== o.content));
+    addStep("write-instructions", instrOps);
+    for (const s of steps) ops.push(...s.ops);
+    // Existing files that would be overwritten by "create" ops belong to someone else unless identical.
+    for (const o of ops) if (o.op === "create" && exists(join(root, o.path))) {
+      if (readText(join(root, o.path)) !== o.content) blockers.push({ code: "path-collision", message: `${o.path} already exists with different content; refusing to overwrite.` });
+    }
+  }
+  const effective = ops.filter((o) => !(o.op === "create" && exists(join(root, o.path)) && readText(join(root, o.path)) === o.content));
+  const noop = !blockers.length && effective.length === 0;
+  const projected = model ? Buffer.byteLength(renderEssentials(model, profile)) : null;
+
+  return {
+    schema: 1, root, profile: profile.id, target, mode: alreadyManaged ? "managed" : "fresh", noop,
+    canApply: !blockers.length, blockers, warnings, notes,
+    pins: { found: inv.pins, classification: pinClass, update: pinUpdate },
+    inventory: { role: inv.role, git: { isRepo: inv.git.isRepo, branch: inv.git.branch, head: inv.git.head, dirty: inv.git.dirty?.length ?? 0 }, instructions: inv.instructions.map((f) => ({ path: f.path, kind: f.kind, active: f.active, bytes: f.bytes })), alwaysLoadedBytesBefore: inv.alwaysLoadedBytes, alwaysLoadedBytesAfter: projected, staleReferences: inv.staleReferences, mixed: inv.mixed.isMixed, knowledgeSources: inv.knowledgeSources.length },
+    model, steps: steps.map((s) => ({ name: s.name, ops: s.ops })), operations: effective.map((o) => ({ op: o.op, path: o.path, bytes: Buffer.byteLength(o.content) })),
+    _ops: effective, _steps: steps, _modelHash: model ? sha256(JSON.stringify(model)) : null,
+  };
+}
+
+export const publicPlan = (plan) => {
+  const { _ops, _steps, ...rest } = plan;
+  rest.steps = _steps.map((s) => ({ name: s.name, files: s.ops.map((o) => `${o.op} ${o.path}`) }));
+  return rest;
+};
+export { MARK, treeDigest, slugify };
