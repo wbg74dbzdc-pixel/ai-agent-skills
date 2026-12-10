@@ -36,3 +36,5 @@ Behaviour in a live Claude Code session with the global payload; the Windows own
 ## D1 correction (isolation false positive)
 
 Windows qualification found that deny rules in settings were treated as verified isolation, letting apply run without the gap acceptance. Corrected: `security-check` is advisory (`isolationVerified` is always false, exit 2); apply always requires the explicit acceptance, which is recorded as an exception; the library refuses any other isolation argument. Regression tests cover complete deny rules, an unrelated Bash rule, rules that only mention the paths, both settings files, the recorded exception and the old argument shape.
+
+Targeted independent review of the D1 correction (29f254a..a7d2460): no high findings; one medium (`--accept-isolation-gap=false` was read as acceptance), three low (forged fields written to the run record, stale help text, loose test assertion). All four fixed afterwards: valued boolean flags are rejected with `BAD_FLAG`, the run record stores a normalised isolation object, the help text and the test assertion are corrected. Those follow-up fixes are small and not re-reviewed.

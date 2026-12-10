@@ -30,10 +30,11 @@ const USAGE = `project-migration <command> [path] [options]       (advisory by d
   resolve <project> [--procedure name]        map the project's standards pin to an installed approved snapshot (no network, never "latest")
   install [--apply --confirm <planHash>] | uninstall [--id I --confirm <id>]   global ~/.claude installation (deferred; not authorized yet)
   separation-report <path> [--out name.md]    read-only recommendation; --out is a bare file name under <claude>/state/reports/
-  security-check                              report whether permission rules protect the state files (advisory)
+  security-check                              advisory only: reports rules, never verifies isolation, always exits 2
 Common: --claude-dir <dir> (default CLAUDE_CONFIG_DIR or ~/.claude), --json`;
 
 const { flags, positional } = parseArgs(process.argv.slice(2), { booleans: BOOL });
+for (const b of BOOL) if (flags[b] !== undefined && flags[b] !== true) { process.stderr.write(`BAD_FLAG: --${b} takes no value (a value such as =false would still read as set)\n`); process.exit(1); }
 const [cmd, ...rest] = positional;
 const CD = cfgDir(flags);
 const json = Boolean(flags.json);

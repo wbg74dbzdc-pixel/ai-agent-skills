@@ -262,6 +262,16 @@ test("the owner's explicit acceptance of the gap is recorded as an exception and
   const q = project(); q.setMap(MAP([MOVE("## Status log", "docs/s.md")]));
   const P = buildPlan({ root: q.root, map: JSON.parse(readFileSync(q.mapFile, "utf8")) });
   for (const iso of [undefined, { ok: true }, { verified: true, acceptedGap: true }, { verified: false, acceptedGap: false }]) {
-    assert.throws(() => applyMove({ root: q.root, claudeDir: q.home, plan: P, apply: true, confirm: P.plan.planHash, isolation: iso }), /isolation/i);
+    assert.throws(() => applyMove({ root: q.root, claudeDir: q.home, plan: P, apply: true, confirm: P.plan.planHash, isolation: iso }), (e) => e.code === "ISOLATION_NOT_VERIFIED");
   }
+});
+
+test("a valued flag such as --accept-isolation-gap=false is rejected, never read as acceptance", () => {
+  const p = project(); p.setMap(MAP([MOVE("## Status log", "docs/s.md")])); const pl = plan(p);
+  assert.equal(score(p, evidence(p, pl)).code, 0);
+  for (const f of ["--accept-isolation-gap=false", "--accept-isolation-gap=0"]) {
+    const r = pm(["move-apply", p.root, "--map", p.mapFile, "--apply", "--confirm", pl.json.planHash, f, "--claude-dir", p.home, "--json"]);
+    assert.notEqual(r.code, 0); assert.match(r.err, /BAD_FLAG/);
+  }
+  assert.ok(readFileSync(join(p.root, "CLAUDE.md")).toString().includes("## Status log"), "nothing was written");
 });

@@ -320,7 +320,8 @@ export function applyMove({ root, claudeDir, plan, apply = false, confirm = null
     const before = treeDigest(root);
     atomicWrite(bak, P._original);
     if (sha256(readFileSync(bak)) !== P.source.sha256) throw new PmError("BACKUP_FAILED", "backup did not verify; nothing was changed");
-    const base = { id, root: resolve(root), planHash: P.planHash, source: P.source, destinations: P.destinations, retainedSha256: P.retained.sha256, isolation, treeBeforeFiles: Object.keys(before).length, startedAt: nowIso() };
+    const isoRec = { verified: false, acceptedGap: true, rulesConfigured: isolation.rulesConfigured === true };
+    const base = { id, root: resolve(root), planHash: P.planHash, source: P.source, destinations: P.destinations, retainedSha256: P.retained.sha256, isolation: isoRec, treeBeforeFiles: Object.keys(before).length, startedAt: nowIso() };
     writeJson(rec, { ...base, status: "applying" });
     try {
       for (const d of P._destinations) atomicWrite(safeJoin(root, d.path), d.content);
