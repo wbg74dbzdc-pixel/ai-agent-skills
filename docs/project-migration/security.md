@@ -8,7 +8,11 @@
 
 `--confirm <planHash>` (also `sync install --confirm <commit>`, `install --confirm <planHash>`, `uninstall --confirm <id>`) binds the owner's go-ahead to the exact bytes shown. It prevents applying a stale or different plan. It does **not** stop a process that has an unrestricted shell: such a process can write the state files directly.
 
-Real enforcement needs permission or deny rules for the state directories, a sandbox, or a separate OS account for unattended runs. `security-check` reports the configuration gaps (advisory only). Without isolation, `move-apply` refuses (`ISOLATION_NOT_VERIFIED`) unless `--accept-isolation-gap` is given, which is recorded in the run record. Sandbox probe in the build session: shell wrote everywhere, no deny rules, so the tool stayed advisory and dry-run there.
+Real enforcement needs a restricted shell, a sandbox or a separate OS account; permission or deny rules help but do not establish isolation, because they say nothing about what a shell, another tool or another account can write.
+
+`security-check` is **advisory only**. It reports which rules mention the state files, always reports `isolationVerified: false` and exits 2, whatever the settings contain. This was corrected after Windows qualification finding D1: an earlier version treated the presence of deny rules as verified isolation and let apply run without the gap acceptance.
+
+`move-apply --apply` therefore fails closed with `ISOLATION_NOT_VERIFIED` unless the owner has knowingly passed `--accept-isolation-gap`. That flag is a separately authorized exception, not a security mechanism: it is recorded in the run record (`isolation: { verified: false, acceptedGap: true, rulesConfigured }`), and the library refuses any other isolation argument. Use it only when the owner has said so for that run. Sandbox probe in the build session: shell wrote everywhere, no deny rules.
 
 ## Evidence limits
 

@@ -14,4 +14,4 @@ Status: draft on `feature/project-migration`; not merged, not installed anywhere
 
 **Kept infrastructure:** inventory, locks, git hardening, standards sync with an owner approval ledger and exact-commit pins, install/uninstall (deferred), `security-check`, `separation-report`.
 
-**Trust model:** `--confirm` binds the owner's go-ahead to exact bytes in a trusted session; it is not enforcement. Real isolation needs permission rules, a sandbox or a separate OS account (`security.md`). Without it, stay advisory and dry-run.
+**Trust model:** `--confirm` binds the owner's go-ahead to exact bytes in a trusted session; it is not enforcement. Real isolation needs permission rules, a sandbox or a separate OS account (`security.md`). `security-check` is advisory and never verifies isolation; apply always needs the owner's explicit, recorded `--accept-isolation-gap`.

@@ -308,6 +308,7 @@ export function applyMove({ root, claudeDir, plan, apply = false, confirm = null
   if (!plan.canApply) throw new PmError("BLOCKED", `plan has blockers: ${plan.blockers.map((b) => b.code).join(", ")}`);
   const P = plan.plan;
   if (!apply) return { status: "dry-run", planHash: P.planHash, wouldWrite: [P.source.path, ...P.destinations.map((d) => d.path)] };
+  if (isolation?.verified !== false || isolation?.acceptedGap !== true) throw new PmError("ISOLATION_NOT_VERIFIED", "applying requires the owner's explicit acceptance of the unverified isolation gap; configuration rules never verify isolation");
   if (confirm !== P.planHash) throw new PmError("UNAUTHORIZED", `--confirm must equal this plan's hash (${P.planHash}) after the owner has seen this plan; it binds the confirmation to these exact bytes`);
   const ev = readJson(evidencePath(claudeDir, P.planHash));
   if (!ev?.pass || ev.planHash !== P.planHash || ev.retainedSha256 !== P.retained.sha256) throw new PmError("NO_EVIDENCE", "behavioural retrieval evidence for this exact plan is missing or failing; run move-evidence first");

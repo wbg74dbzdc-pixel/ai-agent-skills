@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, readdi
 import { join } from "node:path";
 import { PM, claudeHome, gitInit, homeEnvFor, pm, put, tmp } from "./fixtures.mjs";
 import { full } from "./helpers.mjs";
-import { buildPlan, reconstruct, verifyAgainstPlan } from "../../skills/project-migration/scripts/lib/moves.mjs";
+import { applyMove, buildPlan, reconstruct, verifyAgainstPlan } from "../../skills/project-migration/scripts/lib/moves.mjs";
 
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const LOG = (n, tag = "") => Array.from({ length: n }, (_, i) => `- 2026-11-${String((i % 28) + 1).padStart(2, "0")} ${tag}change ${i}: ships now dodge left or right, never up or down. Ünïcode ✓\n`).join("");
@@ -130,7 +130,7 @@ test("apply gates: no confirmation, wrong confirmation, no evidence, failing evi
   assert.match(apply(p, "0".repeat(64)).err, /UNAUTHORIZED/);
   assert.match(pm(["move-apply", p.root, "--map", p.mapFile, "--apply", "--claude-dir", p.home, "--json"]).err, /UNAUTHORIZED|ISOLATION/);
   const iso = pm(["move-apply", p.root, "--map", p.mapFile, "--apply", "--confirm", pl.json.planHash, "--claude-dir", p.home, "--json"]);
-  assert.match(iso.err, /ISOLATION_NOT_VERIFIED/, "without permission rules protecting the state files, apply stays advisory");
+  assert.match(iso.err, /ISOLATION_NOT_VERIFIED/, "without the owner's acceptance of the gap, apply fails closed");
   const dry = pm(["move-apply", p.root, "--map", p.mapFile, "--claude-dir", p.home, "--json"]); assert.equal(dry.json.status, "dry-run");
   assert.ok(readFileSync(join(p.root, "CLAUDE.md")).equals(orig), "nothing was written by any refused attempt");
   const ok = apply(p, pl.json.planHash); assert.equal(ok.code, 0, ok.out + ok.err);
@@ -227,4 +227,41 @@ test("Candidate 2 safeguard markers: balanced blocks outside the move stay byte-
 test("legitimate destination names that merely contain an agent word are allowed", () => {
   const p = project(); p.setMap(MAP([MOVE("## Status log", "docs/conventions-notes.md"), MOVE("## History", "docs/claude-notes.md")]));
   const r = plan(p); assert.equal(r.code, 0, r.out + r.err);
+});
+
+test("isolation is never verified by configuration: false-positive permission rules do not unlock apply", () => {
+  const rules = [
+    { name: "complete Edit/Write/Bash deny rules", deny: ["Edit(**/governance/approved-standards*)", "Write(**/governance/approved-standards*)", "Edit(**/state/moves/**)", "Write(**/state/moves/**)", "Edit(**/state/move-evidence/**)", "Write(**/state/move-evidence/**)", "Edit(**/settings.json)", "Write(**/settings.json)", "Bash(rm:*)"] },
+    { name: "one unrelated Bash deny rule", deny: ["Bash(curl:*)"] },
+    { name: "rules that merely mention the paths", deny: ["Read(**/state/moves/**)"] },
+  ];
+  for (const r of rules) {
+    for (const file of ["settings.json", "settings.local.json"]) {
+      const p = project(); p.setMap(MAP([MOVE("## Status log", "docs/s.md")])); const pl = plan(p);
+      writeFileSync(join(p.home, file), JSON.stringify({ permissions: { deny: r.deny } }));
+      assert.equal(score(p, evidence(p, pl)).code, 0);
+      const sc = pm(["security-check", "--claude-dir", p.home, "--json"]);
+      assert.equal(sc.json.isolationVerified, false, `${r.name} (${file}): security-check never reports verified isolation`);
+      assert.equal(sc.json.advisory, true); assert.equal(sc.code, 2);
+      const refused = pm(["move-apply", p.root, "--map", p.mapFile, "--apply", "--confirm", pl.json.planHash, "--claude-dir", p.home, "--json"]);
+      assert.match(refused.err, /ISOLATION_NOT_VERIFIED/, `${r.name} (${file}): apply fails closed without the owner's acceptance`);
+      assert.ok(readFileSync(join(p.root, "CLAUDE.md")).toString().includes("## Status log"), "nothing was written");
+    }
+  }
+});
+
+test("the owner's explicit acceptance of the gap is recorded as an exception and the library fails closed on its own", () => {
+  const p = project(); p.setMap(MAP([MOVE("## Status log", "docs/s.md")])); const pl = plan(p);
+  writeFileSync(join(p.home, "settings.json"), JSON.stringify({ permissions: { deny: ["Edit(**/state/moves/**)", "Bash(rm:*)"] } }));
+  assert.equal(score(p, evidence(p, pl)).code, 0);
+  const ok = apply(p, pl.json.planHash); assert.equal(ok.code, 0, ok.out + ok.err);
+  const base = join(p.home, "state", "moves"); const rec = []; const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) walk(f); else if (e.name === "record.json") rec.push(JSON.parse(readFileSync(f, "utf8"))); } }; walk(base);
+  assert.ok(rec.length >= 1, "a run record exists");
+  assert.deepEqual([rec[0].isolation.verified, rec[0].isolation.acceptedGap], [false, true]);
+  // the old shape ({ ok: true }) and a missing isolation argument are both refused by the library itself
+  const q = project(); q.setMap(MAP([MOVE("## Status log", "docs/s.md")]));
+  const P = buildPlan({ root: q.root, map: JSON.parse(readFileSync(q.mapFile, "utf8")) });
+  for (const iso of [undefined, { ok: true }, { verified: true, acceptedGap: true }, { verified: false, acceptedGap: false }]) {
+    assert.throws(() => applyMove({ root: q.root, claudeDir: q.home, plan: P, apply: true, confirm: P.plan.planHash, isolation: iso }), /isolation/i);
+  }
 });

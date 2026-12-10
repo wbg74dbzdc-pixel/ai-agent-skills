@@ -92,9 +92,10 @@ async function main() {
       const p = planMoves(path);
       if (!p.canApply) { say(moves.publicPlan(p), describeMovePlan(p)); return 2; }
       const iso = securityCheck(CD);
-      if (flags.apply && !iso.ok && !flags["accept-isolation-gap"]) throw new PmError("ISOLATION_NOT_VERIFIED", `permission rules do not protect the state files (${iso.findings.filter((f) => !f.ok).map((f) => f.name).join(", ")}). Stay in advisory/dry-run mode, fix the rules, or have the owner pass --accept-isolation-gap knowingly.`);
-      const r = moves.applyMove({ root: path, claudeDir: CD, plan: p, apply: Boolean(flags.apply), confirm: flags.confirm ?? null, isolation: { ok: iso.ok, acceptedGap: Boolean(flags["accept-isolation-gap"]) } });
-      if (r.status === "dry-run") { say({ ...r, plan: moves.publicPlan(p) }, `${describeMovePlan(p)}\n(nothing was written; isolation ${iso.ok ? "verified by settings" : "NOT verified"})`); return 0; }
+      // Fail closed: configuration rules never verify isolation, so a real apply always needs the owner's explicit, recorded acceptance of the gap.
+      if (flags.apply && !flags["accept-isolation-gap"]) throw new PmError("ISOLATION_NOT_VERIFIED", `effective isolation cannot be verified by this tool (permission rules are advisory${iso.rulesConfigured ? " and are present here, but do not stop a shell" : " and are incomplete here"}). Stay in dry-run mode, or have the owner knowingly accept the gap with --accept-isolation-gap.`);
+      const r = moves.applyMove({ root: path, claudeDir: CD, plan: p, apply: Boolean(flags.apply), confirm: flags.confirm ?? null, isolation: { verified: false, rulesConfigured: iso.rulesConfigured, acceptedGap: Boolean(flags["accept-isolation-gap"]) } });
+      if (r.status === "dry-run") { say({ ...r, plan: moves.publicPlan(p) }, `${describeMovePlan(p)}\n(nothing was written; isolation is NOT verified: applying needs the owner\u0027s explicit --accept-isolation-gap)`); return 0; }
       hub.recordStatus(CD, path, { status: r.status, planHash: r.planHash, moveId: r.id, verification: r.status === "complete" ? "PASS" : "FAIL" });
       say(r, `${r.status.toUpperCase()}: move ${r.id}; always-loaded ${r.alwaysLoaded.before} -> ${r.alwaysLoaded.after} bytes\n${r.verification.map((c) => `${c.ok ? "ok  " : "FAIL"} ${c.name}`).join("\n")}`);
       return r.status === "complete" ? 0 : 3;
@@ -121,7 +122,7 @@ async function main() {
       say(r, `${r.status}${r.root ? ` -> ${r.root}` : ""}\n${r.detail ?? r.note ?? ""}${r.procedure !== undefined ? `\nprocedure: ${r.procedure ?? "NOT FOUND in this revision (blocks the affected action)"}` : ""}`);
       return r.status === "resolved" ? 0 : 2;
     }
-    case "security-check": { const r = securityCheck(CD); say(r, `${r.findings.map((f) => `${f.ok ? "ok  " : "GAP "} ${f.name}: ${f.detail}`).join("\n")}\n${r.ok ? "rules present (configuration only; not enforcement)" : "controls missing: stay in advisory/dry-run mode; see docs/project-migration/security.md"}`); return r.ok ? 0 : 2; }
+    case "security-check": { const r = securityCheck(CD); say(r, `ADVISORY ONLY: this reports configuration and cannot verify isolation.\n${r.findings.map((f) => `${f.configured ? "rule" : "none"} ${f.name}: ${f.detail}`).join("\n")}\nisolation: NOT VERIFIED (${r.rulesConfigured ? "rules are present but do not stop a shell or another account" : "rules are incomplete"}); apply requires the owner's explicit --accept-isolation-gap. See docs/project-migration/security.md.`); return 2; }
     case "install": { const r = installer.applyInstall(CD, { apply: Boolean(flags.apply), confirm: flags.confirm ?? null }); say(r, `${r.applied ? "installed" : "dry-run (nothing written)"}: ${r.operations.length} file operation(s); settings.json untouched; plan hash ${r.planHash}${r.installId ? `; rollback id ${r.installId}` : ""}\n${r.operations.map((o) => `  ${o.op} ${o.path}`).join("\n")}`); return 0; }
     case "uninstall": { const r = installer.uninstall(CD, { id: flags.id ? String(flags.id) : null, confirm: flags.confirm ?? null }); say(r, `rolled back ${r.rolledBack}\n${r.actions.map((a) => `  ${a.action}: ${a.path}`).join("\n")}`); return 0; }
     case "separation-report": {

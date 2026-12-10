@@ -25,7 +25,7 @@ Run everything through `node "${CLAUDE_SKILL_DIR}/scripts/pm.mjs" <command>` (ze
 2. **Decide semantically**: read the largest sections. Move only history, reference or narrative. Standing rules, prohibitions and owner decisions stay in the file unless a one-line `stubs` entry keeps the rule visible. Text marked `<!-- pm:safeguard -->` never moves.
 3. **Write a move map** (`move-plan --map map.json`; format in `references/procedure.md`) and review the plan: exact byte ranges, retained size, plan hash. A preview of the exact retained bytes is written outside the project.
 4. **Collect retrieval evidence** from independent readers (see `references/procedure.md`): probes written by an agent that saw only the original moved text, answers from a reader that saw only the retained file and the file list, and a reviewer's list of standing instructions that would not be reliably reached. `move-evidence` scores it. Any miss or flagged rule fails the gate: keep that text in the file or strengthen the pointer.
-5. **Apply** (`move-apply --apply --confirm <planHash>`): only after the owner has seen the plan, evidence passes and permission rules protect the state files (`security-check`). Otherwise stay in advisory and dry-run mode.
+5. **Apply** (`move-apply --apply --confirm <planHash>`): only after the owner has seen the plan and evidence passes. `security-check` is advisory and can never verify isolation, so apply additionally needs the owner's explicit `--accept-isolation-gap` for that run; without it, stay in dry-run mode.
 6. **Undo**: `move-rollback` restores the original bytes and proves it.
 
 ## Hard rules
