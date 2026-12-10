@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "source": "https://github.com/wbg74dbzdc-pixel/ai-agent-skills",
+  "note": "Owner approval ledger. Only versions listed here can be installed or adopted. A draft or unlisted revision (for example an unfinished v4.1) is refused. Add an entry only on the owner's explicit approval.",
+  "approved": [
+    {
+      "version": "4.0.0",
+      "commit": "298a406f71c2a79ed844eaa4ea70f724209b8ed3",
+      "approved_by": "owner",
+      "approved_at": "2026-12-09",
+      "evidence": "Published baseline named in the engineering assignment; merged as PR #10 (standards/v4.0.0-approved).",
+      "min_upgradable_from": "0.0.0"
+    }
+  ]
+}

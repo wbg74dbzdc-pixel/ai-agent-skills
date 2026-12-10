@@ -17,3 +17,11 @@
 - **Compatibility:** Works with one model sequentially; gains genuine independence only when the host can isolate multiple agents or model sessions.
 - **Status:** Stable initial release.
 
+
+## project-migration
+
+- **Path:** `skills/project-migration/SKILL.md`
+- **Use when:** Migrating or upgrading a project to the owner-approved standards revision and file-first knowledge layout; inventorying projects; checking standards drift; searching migrated project knowledge.
+- **Do not use for:** Adopting unapproved or draft governance, migrating backups, worktrees or mixed projects, or changing a project's governance pin without a recorded per-project authorization.
+- **Method:** Dry-run plan, recorded authorization, checkpoint, journaled apply, verification report, resume and exact rollback; Node scripts with no dependencies.
+- **Status:** Draft on `feature/project-migration`; see [design record](docs/project-migration/design.md).

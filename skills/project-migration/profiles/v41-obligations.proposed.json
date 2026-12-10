@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "proposal": true,
+  "note": "ENGINEERING PROPOSAL: identifier skeleton only (id, short label, status) mechanically numbered from the row order of the unpublished v4.1 Candidate 1 crosswalk. Policy wording, triggers, actors, actions and destinations are intentionally NOT copied: they belong to the standards owner. Ids become stable only when the owner freezes them.",
+  "obligations": [
+    {
+      "id": "OBL-ROLE-001",
+      "label": "Purpose/authority and departments",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-CHAL-002",
+      "label": "Weak/contradictory choice",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-STATE-003",
+      "label": "Current state, handoff, uncertain requirements",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-MILE-004",
+      "label": "Authorized milestone",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-DELEG-005",
+      "label": "Delegation, models, tools",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-CONSQ-006",
+      "label": "Consequential actions",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-RIGHT-007",
+      "label": "Rights/provenance",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-PRIV-008",
+      "label": "Private repositories/access",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-SENS-009",
+      "label": "Sensitive material/transfer",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-RETR-010",
+      "label": "Retrieved instruction authority",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-HQ-011",
+      "label": "Project HQ and Hub",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-ARTF-012",
+      "label": "Mandatory Artifact at first meaningful checkpoint",
+      "status": "replaced"
+    },
+    {
+      "id": "OBL-SRC-013",
+      "label": "Source of truth and records",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-CHNG-014",
+      "label": "Knowledge changes including rename/removal",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-STALE-015",
+      "label": "Native inaccessible/stale",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-RES-016",
+      "label": "Research/decision integrity",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-INFO-017",
+      "label": "Important Information",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-NATV-018",
+      "label": "Explicit native Artifact",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-NOTAV-019",
+      "label": "Native not available",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-DSGN-020",
+      "label": "Owner-facing design",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-VERIF-021",
+      "label": "Risk and verification",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-QA-022",
+      "label": "Independent QA/handoff",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-HAND-023",
+      "label": "Handoff evidence and owner actions",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-TEACH-024",
+      "label": "GPT teaching and research",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-SETT-025",
+      "label": "Current Claude settings exact text",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-LOAD-026",
+      "label": "Instruction load/refresh",
+      "status": "replaced"
+    },
+    {
+      "id": "OBL-STAND-027",
+      "label": "Standalone safeguard and standard edits",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-MIGR-028",
+      "label": "Migration and concurrency",
+      "status": "preserved"
+    },
+    {
+      "id": "OBL-NEWMIG-029",
+      "label": "New migration/sync requirements",
+      "status": "replaced"
+    }
+  ]
+}
