@@ -1,4 +1,4 @@
-# Milestone status: hybrid implementation (concluded)
+# Release status: project-migration (merged, advisory and dry-run use only)
 
 **Scope concluded.** The hybrid move-map engine, evidence gate and docs are complete at this milestone. No further architectural expansion is planned.
 
@@ -38,3 +38,10 @@ Behaviour in a live Claude Code session with the global payload; the Windows own
 Windows qualification found that deny rules in settings were treated as verified isolation, letting apply run without the gap acceptance. Corrected: `security-check` is advisory (`isolationVerified` is always false, exit 2); apply always requires the explicit acceptance, which is recorded as an exception; the library refuses any other isolation argument. Regression tests cover complete deny rules, an unrelated Bash rule, rules that only mention the paths, both settings files, the recorded exception and the old argument shape.
 
 Targeted independent review of the D1 correction (29f254a..a7d2460): no high findings; one medium (`--accept-isolation-gap=false` was read as acceptance), three low (forged fields written to the run record, stale help text, loose test assertion). All four fixed afterwards: valued boolean flags are rejected with `BAD_FLAG`, the run record stores a normalised isolation object, the help text and the test assertion are corrected. Those follow-up fixes are small and not re-reviewed.
+
+## Release (2026-12-09)
+
+- **Merged:** PR #11 at the qualified revision `9f279fba6cf4f70480c7adf931b1c438e9e3dbd4`; merge commit `2b279b320474cc72d9ecfdd14123230d57955657`. The merged tree is byte-identical to the qualified revision.
+- **Final Windows qualification:** reported passed by the owner on 2026-12-09. This session had no shell on the owner's Windows machine and did not observe that run, so its detail is not recorded here; the evidence this repository holds for Windows is the CI runner (install, uninstall, idempotent reinstall, concurrent installs, lock and path tests).
+- **Released scope:** advisory and dry-run use only. `move-apply --apply` is not authorized for any project: it needs the owner's explicit `--accept-isolation-gap` for a specific run, and none has been accepted. No global installation and no live migration have been performed or authorized. Space Hoard remains deferred.
+- **Known limitations preserved:** `security-check` cannot verify isolation; retrieval evidence is simulated by model readers; live instruction loading was not observed; the approved pilot and Hub canonical integration are not done; Candidate 2's pin comment is stripped from injected context (finding for the standards owner); open low findings listed above (fence tracking, lone-CR markers, full-tree obligation destinations).
