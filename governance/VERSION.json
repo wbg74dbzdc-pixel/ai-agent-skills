@@ -1,8 +1,32 @@
 {
-  "standards_version": "4.0.0",
+  "schema_version": 2,
+  "status": "approved",
+  "standards_version": "4.1.0",
   "published_path": "governance/ai-agent-standards",
   "constitution": "governance/ai-agent-standards/constitution.md",
   "claude_instructions": "governance/ai-agent-standards/claude-instructions.txt",
-  "previous_snapshot": "626a69980798ccaed784dee3c429bf8a94cc8f8b",
-  "change": "Owner-approved departmental authority, autonomous delivery, constructive disagreement, risk-based verification, and same-change living Artifact knowledge updates."
+  "previous_snapshot": "298a406f71c2a79ed844eaa4ea70f724209b8ed3",
+  "change": "File-first knowledge, selective retrieval, shared deterministic tooling, exact-revision compatibility and advisory migration with explicit owner-controlled adoption.",
+  "procedure_index": "governance/ai-agent-standards/procedures/INDEX.md",
+  "obligations_file": "governance/ai-agent-standards/obligations.json",
+  "min_upgradable_from": "4.0.0",
+  "breaking_changes": [
+    {
+      "from_version": "4.0.0",
+      "summary": "OBL-ARTF-012: file-first authority; optional native views except explicit delivery and retained view checks.",
+      "requires_owner_decision": true
+    },
+    {
+      "from_version": "4.0.0",
+      "summary": "OBL-LOAD-026: selective retrieval from exact adopted revision; no eager full constitution/guide loads.",
+      "requires_owner_decision": true
+    },
+    {
+      "from_version": "4.0.0",
+      "summary": "OBL-NEWMIG-029: staged hybrid migration, exact approved pin and shared global toolkit; no automatic rewrite or upgrade.",
+      "requires_owner_decision": true
+    }
+  ],
+  "renamed_files": {},
+  "removed_obligations": []
 }
