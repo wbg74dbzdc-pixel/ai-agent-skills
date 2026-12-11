@@ -413,6 +413,22 @@
         "governance/ai-agent-standards/procedures/authorization.md",
         "governance/ai-agent-standards/procedures/INDEX.md"
       ]
+    },
+    {
+      "id": "OBL-STOR-030",
+      "label": "Protected storage boundaries",
+      "status": "new",
+      "trigger": "Any file, directory, install, configuration, temporary-file or tool operation; any task that seems to need protected storage",
+      "actor": "All agents, workers, scripts, skills and tools; owner approves exceptions",
+      "action": "Treat owner-declared protected storage (default: the operating-system drive) as prohibited, directly or indirectly, immediately and whatever revision a project adopted; keep agent-managed infrastructure and temporary files in the owner-designated agent home and authorized workspaces; stop, report and continue other cleared work instead of crossing a boundary.",
+      "exceptions": "Only absolute necessity with no reasonable alternative on authorized storage and the owner's explicit prior approval of that specific operation, requested as one batched request; never standing. Application-managed activity not directed by the agent is reported, not used as a route. Configuration, permission rules and hooks do not by themselves verify isolation.",
+      "destination": [
+        "governance/ai-agent-standards/constitution.md",
+        "governance/ai-agent-standards/procedures/authorization.md",
+        "governance/ai-agent-standards/procedures/INDEX.md",
+        "governance/ai-agent-standards/claude-instructions.txt",
+        "governance/ai-agent-standards/gpt-instructions.md"
+      ]
     }
   ]
 }
