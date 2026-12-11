@@ -5,6 +5,7 @@ Resolve the adopted revision before reading. A missing applicable guide is a blo
 | Trigger | Required procedure / action |
 |---|---|
 | Outgoing private material, new destination/access, licensing/rights, spend, merge/release, deletion/destructive or irreversible operation | authorization.md before affected action; delivery.md for release checks |
+| Any file, install, configuration, temporary or tool operation outside owner-authorized storage, or work that seems to need protected storage | authorization.md (Protected storage) before the action |
 | New milestone, material unknowns, worker delegation, implementation, QA/handoff | delivery.md relevant sections |
 | Substantive project knowledge change, research, decision, requested native view or operational/access change | knowledge.md relevant sections |
 | Project creation, proposed revision adoption, migration/recovery, installation/synchronization | migration.md; authorization.md for consequential changes |
